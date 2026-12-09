@@ -261,6 +261,15 @@ extern int		bmapwidth;
 extern int		bmapheight;	// in mapblocks
 extern fixed_t		bmaporgx;
 extern fixed_t		bmaporgy;	// origin of block map
+//
+// CasioDoom: the things in the block map are not kept in one list per map
+// block (4 bytes per block, 3-12 KB per level) but in BLOCKHASH lists,
+// chosen by block number.  P_BlockThingsIterator skips the things of the
+// other blocks in a list, so the things of one block are still visited in
+// the original order (demos stay in sync).
+//
+#define BLOCKHASH	256
+#define BLOCKLIST(b)	(blocklinks[(b) & (BLOCKHASH-1)])
 extern mobj_t**		blocklinks;
 extern int		nummapthings;
 extern const mapthing_t*	mapthings;	// for thing chains

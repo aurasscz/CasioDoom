@@ -58,11 +58,12 @@ typedef actionf_t  think_t;
 
 
 // Doubly linked list of actors.
+// (volatile: whole word accesses only, see mobj_t in p_mobj.h)
 typedef struct thinker_s
 {
-    struct thinker_s*	prev;
-    struct thinker_s*	next;
-    think_t		function;
+    struct thinker_s* volatile	prev;
+    struct thinker_s* volatile	next;
+    volatile think_t		function;
     
 } thinker_t;
 

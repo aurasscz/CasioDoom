@@ -287,7 +287,8 @@ void P_ArchiveThinkers (void)
 	if (th->function.acp1 == (actionf_p1)P_StaticThinker)
 	{
 	    SV_WriteByte (tc_static);
-	    memcpy (&mobj, th, MOBJ_STATICSIZE);
+	    // (whole words only: the thing can be in PRAM0)
+	    Z_CopyWords (&mobj, th, MOBJ_STATICSIZE);
 	    mobj.state = (state_t *)(size_t)(mobj.state - states);
 	    SV_Write (&mobj, MOBJ_STATICSIZE);
 	    continue;
@@ -296,7 +297,7 @@ void P_ArchiveThinkers (void)
 	if (th->function.acp1 == (actionf_p1)P_MobjThinker)
 	{
 	    SV_WriteByte (tc_mobj);
-	    mobj = *(mobj_t *)th;
+	    Z_CopyWords (&mobj, th, sizeof(mobj));
 	    mobj.state = (state_t *)(size_t)(mobj.state - states);
 	    
 	    if (mobj.player)
@@ -323,6 +324,7 @@ void P_UnArchiveThinkers (void)
     thinker_t*		currentthinker;
     thinker_t*		next;
     mobj_t*		mobj;
+    mobj_t		saved;
     
     // remove all the current thinkers
     currentthinker = thinkercap.next;
@@ -330,10 +332,11 @@ void P_UnArchiveThinkers (void)
     {
 	next = currentthinker->next;
 	
+	// CasioDoom: free the things right away; P_RemoveMobj only marks
+	// them, and they would stay allocated until the level ends.
 	if (P_IsMobjThinker (currentthinker))
-	    P_RemoveMobj ((mobj_t *)currentthinker);
-	else
-	    Z_Free (currentthinker);
+	    P_UnsetThingPosition ((mobj_t *)currentthinker);
+	Z_Free (currentthinker);
 
 	currentthinker = next;
     }
@@ -349,8 +352,10 @@ void P_UnArchiveThinkers (void)
 	    return; 	// end of list
 			
 	  case tc_mobj:
-	    mobj = Z_Malloc (sizeof(*mobj), PU_LEVEL, NULL);
-	    SV_Read (mobj, sizeof(*mobj));
+	    // read into RAM, then copy word by word (PRAM0)
+	    SV_Read (&saved, sizeof(saved));
+	    mobj = Z_MallocWords (sizeof(*mobj), PU_LEVEL, NULL);
+	    Z_CopyWords (mobj, &saved, sizeof(*mobj));
 	    mobj->state = &states[(size_t)mobj->state];
 	    mobj->target = NULL;
 	    mobj->tracer = NULL;
@@ -368,8 +373,9 @@ void P_UnArchiveThinkers (void)
 	    break;
 			
 	  case tc_static:
-	    mobj = Z_Malloc (MOBJ_STATICSIZE, PU_LEVEL, NULL);
-	    SV_Read (mobj, MOBJ_STATICSIZE);
+	    SV_Read (&saved, MOBJ_STATICSIZE);
+	    mobj = Z_MallocWords (MOBJ_STATICSIZE, PU_LEVEL, NULL);
+	    Z_CopyWords (mobj, &saved, MOBJ_STATICSIZE);
 	    mobj->state = &states[(size_t)mobj->state];
 	    P_SetThingPosition (mobj);
 	    mobj->info = &mobjinfo[mobj->type];

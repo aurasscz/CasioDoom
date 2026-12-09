@@ -21,6 +21,22 @@ void I_Init (void);
 // Called by Z_Init: gives every usable memory area to Z_AddArea().
 void I_ZoneAreas (void);
 
+//
+// Per-frame work buffers of the renderer can be placed in the fast
+// on-chip memory of the calculator's SH7305 (16 KB of X/Y memory, 4 KB of
+// IL memory), which is not part of the tiny heap.  gint wipes that memory
+// whenever it hands control to the OS (file access, [MENU]), so only
+// buffers that are rebuilt from scratch every frame may live there.
+// Elsewhere these are plain static arrays.
+//
+#ifdef CASIODOOM_CALC
+#define FRAME_XYRAM	__attribute__((section(".xyram"), aligned(4)))
+#define FRAME_ILRAM	__attribute__((section(".ilram"), aligned(4)))
+#else
+#define FRAME_XYRAM	__attribute__((aligned(4)))
+#define FRAME_ILRAM	__attribute__((aligned(4)))
+#endif
+
 // Locates the WAD file in memory. Returns the fragment list.
 const wadfrag_t* I_MapWad (int* count);
 

@@ -92,25 +92,35 @@ static fixed_t*		cachedystep;
 
 
 //
+// Work areas that are rebuilt every frame live in the calculator's
+// on-chip memory (see FRAME_XYRAM in i_system.h): they would take about
+// 15 KB of the heap otherwise.  Together they fill the 16 KB of X/Y memory
+// and most of the 4 KB of IL memory.
+//
+static visplane_t	visplanes_mem[MAXVISPLANES] FRAME_XYRAM;
+static fixed_t		cached_mem[4*SCREENHEIGHT] FRAME_XYRAM;
+static clip_t		openings_mem[MAXOPENINGS] FRAME_ILRAM;
+static clip_t		clip_mem[2*SCREENWIDTH] FRAME_ILRAM;
+static byte		spanstart_mem[SCREENHEIGHT] FRAME_ILRAM;
+
+//
 // R_InitPlanes
 // Only at game startup.
 //
 void R_InitPlanes (void)
 {
-    fixed_t*	f;
-
-    // All work areas of the plane renderer live on the heap.
-    visplanes = Z_Malloc (MAXVISPLANES*sizeof(visplane_t), PU_STATIC, 0);
-    openings = Z_Malloc (MAXOPENINGS*sizeof(clip_t), PU_STATIC, 0);
-    floorclip = Z_Malloc (2*SCREENWIDTH*sizeof(clip_t), PU_STATIC, 0);
+    visplanes = visplanes_mem;
+    openings = openings_mem;
+    floorclip = clip_mem;
     ceilingclip = floorclip + SCREENWIDTH;
-    spanstart = Z_Malloc (SCREENHEIGHT, PU_STATIC, 0);
-    f = Z_Malloc (5*SCREENHEIGHT*sizeof(fixed_t), PU_STATIC, 0);
-    yslope = f;
-    cachedheight = f + SCREENHEIGHT;
-    cacheddistance = f + 2*SCREENHEIGHT;
-    cachedxstep = f + 3*SCREENHEIGHT;
-    cachedystep = f + 4*SCREENHEIGHT;
+    spanstart = spanstart_mem;
+    cachedheight = cached_mem;
+    cacheddistance = cached_mem + SCREENHEIGHT;
+    cachedxstep = cached_mem + 2*SCREENHEIGHT;
+    cachedystep = cached_mem + 3*SCREENHEIGHT;
+
+    // yslope only changes with the view size: it stays on the heap
+    yslope = Z_Malloc (SCREENHEIGHT*sizeof(fixed_t), PU_STATIC, 0);
     R_ExecuteSetViewSize ();
   // Doh!
 }

@@ -18,6 +18,8 @@ target_compile_options(casiodoom PRIVATE
   -Wno-unused-but-set-variable -Wno-parentheses -Wno-unused-variable
   -Wno-address -Wno-maybe-uninitialized -Wno-dangling-pointer
   -fno-strict-aliasing -ffunction-sections -fdata-sections)
+# (i_system.h: puts the renderer's per-frame tables in on-chip memory)
+target_compile_definitions(casiodoom PRIVATE CASIODOOM_CALC)
 target_link_options(casiodoom PRIVATE -Wl,--gc-sections)
 target_link_libraries(casiodoom Gint::Gint)
 

@@ -378,7 +378,8 @@ void P_UnsetThingPosition (mobj_t* thing)
 	    if (blockx>=0 && blockx < bmapwidth
 		&& blocky>=0 && blocky <bmapheight)
 	    {
-		blocklinks[blocky*bmapwidth+blockx] = thing->bnext;
+		// the thing heads the list of its block's hash
+		BLOCKLIST(blocky*bmapwidth+blockx) = thing->bnext;
 	    }
 	}
     }
@@ -432,7 +433,7 @@ P_SetThingPosition (mobj_t* thing)
 	    && blocky>=0
 	    && blocky < bmapheight)
 	{
-	    link = &blocklinks[blocky*bmapwidth+blockx];
+	    link = &BLOCKLIST(blocky*bmapwidth+blockx);
 	    thing->bprev = NULL;
 	    thing->bnext = *link;
 	    if (*link)
@@ -525,10 +526,14 @@ P_BlockThingsIterator
     }
     
 
-    for (mobj = blocklinks[y*bmapwidth+x] ;
+    for (mobj = BLOCKLIST(y*bmapwidth+x) ;
 	 mobj ;
 	 mobj = mobj->bnext)
     {
+	// the list is shared with other blocks (see BLOCKHASH)
+	if (((mobj->x - bmaporgx)>>MAPBLOCKSHIFT) != x
+	    || ((mobj->y - bmaporgy)>>MAPBLOCKSHIFT) != y)
+	    continue;
 	if (!func( mobj ) )
 	    return false;
     }

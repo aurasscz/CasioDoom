@@ -9,7 +9,10 @@
 // (one tic per displayed frame), keys come from a script and frames can be
 // dumped as PGM/PBM pictures.  It also enforces a calculator-sized heap.
 //
-//   doomhost -wad DOOM.CWD [-heap BYTES] [-frames N] [-dump DIR]
+//   doomhost -wad DOOM.CWD [-heap BYTES] [-pram BYTES] [-frames N] [-dump DIR]
+//            (default heap: what a real fx-9860GIII gives, CALC_HEAP,
+//             half as much again in a 64 bit build;
+//             -pram 0 simulates a calculator without usable PRAM0)
 //            [-every N] [-keys "T:KEY ..."] [-frag N] [-warp E M] [-skill S]
 //
 //  -keys: space separated "tic:key" (press) / "tic:-key" (release) pairs,
@@ -48,18 +51,38 @@ void I_Init (void)
 {
 }
 
+// Heap measured on a real fx-9860GIII (OS 3.x): 4784 bytes left in the
+// add-in's user RAM and a 32768 byte block of the system heap (after the
+// reserve for the file system).  The renderer's per-frame buffers are not
+// part of it: on the calculator they live in on-chip memory.
+// The things (mobj_t) go to PRAM0, 160 KB that only take 32 bit accesses.
+#define CALC_URAM	4784
+#define CALC_HEAP	(CALC_URAM + 32768)
+#define CALC_PRAM0	(160*1024)
+
 void I_ZoneAreas (void)
 {
-    int		size = 100*1024;
+    int		size = CALC_HEAP;
+    int		pram = CALC_PRAM0;
     int		p = M_CheckParm ("-heap");
     int		first;
 
+    // With 64 bit pointers the structures are bigger than on the
+    // calculator (build with CC="gcc -m32" for the exact sizes).
+    if (sizeof (void *) > 4)
+	size += size / 2;
     if (p && p < myargc-1)
 	size = atoi (myargv[p+1]);
+    p = M_CheckParm ("-pram");
+    if (p && p < myargc-1)
+	pram = atoi (myargv[p+1]);
     // two areas, like the calculator (user RAM + system heap)
-    first = size / 4;
+    first = size / 4 < CALC_URAM ? size / 4 : CALC_URAM;
     Z_AddArea (malloc (first), first);
     Z_AddArea (malloc (size - first), size - first);
+    // -pram 0: a calculator on which PRAM0 cannot be used
+    if (pram > 0)
+	Z_AddWordArea (malloc (pram), pram);
 }
 
 const wadfrag_t* I_MapWad (int* count)
@@ -265,9 +288,10 @@ static void host_stats (void)
 	else
 	    others++;
     }
-    // sizes on the calculator: mobj_t 120, static part 88, block header 16
-    est = mobjs*(120+16) + statics*(88+16) + others*(48+16) + numsectors*32
-	+ numlines*4 + numsides/8 + bmapwidth*bmapheight*4;
+    // sizes on the calculator: mobj_t, its static part, block header 16
+    est = mobjs*((int)sizeof(mobj_t)+16) + statics*(MOBJ_STATICSIZE+16)
+	+ others*(48+16) + numsectors*32 + numlines*4 + numsides/8
+	+ BLOCKHASH*4;
     printf ("state: gametic %d leveltime %d rnd %d player %d %d %d health %d kills %d\n",
 	    gametic, leveltime, P_Random (), players[0].mo ? players[0].mo->x : 0,
 	    players[0].mo ? players[0].mo->y : 0, players[0].mo ? players[0].mo->angle >> 16 : 0,
@@ -316,8 +340,11 @@ void I_ShowMono (const byte* bits)
     {
 	if (gamestate == GS_LEVEL)
 	    host_stats ();
-	printf ("done: %d frames, heap peak %d of %d bytes, now free %d\n",
-		framecount, host_peakused, Z_TotalMemory (), Z_FreeMemory ());
+	printf ("done: %d frames, heap peak %d of %d bytes, now free %d; "
+		"PRAM0 %d of %d bytes used\n",
+		framecount, host_peakused, Z_TotalMemory (), Z_FreeMemory (),
+		Z_TotalWordMemory () - Z_FreeWordMemory (),
+		Z_TotalWordMemory ());
 	exit (0);
     }
 }

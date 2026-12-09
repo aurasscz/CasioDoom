@@ -27,12 +27,15 @@
  
 // CasioDoom: 16 byte block header. The size (a multiple of 4, below
 // 16 MB) and the tag share one word.
+// The fields are volatile so that the compiler always reads and writes
+// them as whole words, which the word areas (PRAM0) require: it could
+// otherwise read the tag with a single byte load.
 typedef struct memblock_s
 {
-    unsigned int	sizetag;	// size << 8 | tag
-    void**		user;	// NULL if a free block
-    struct memblock_s*	next;
-    struct memblock_s*	prev;
+    volatile unsigned int	sizetag;	// size << 8 | tag
+    void** volatile		user;	// NULL if a free block
+    struct memblock_s* volatile	next;
+    struct memblock_s* volatile	prev;
 } memblock_t;
 
 #define BSIZE(b)	((int)((b)->sizetag >> 8))
@@ -42,32 +45,32 @@ typedef struct memblock_s
 typedef struct
 {
     // total bytes malloced, including header
-    int		size;
+    volatile int	size;
 
     // start / end cap for linked list
     memblock_t	blocklist;
     
-    memblock_t*	rover;
+    memblock_t* volatile rover;
+
+    // only for Z_MallocWords (PRAM0)
+    volatile int	wordsonly;
     
 } memzone_t;
 
-#define MAXZONES	4
+#define MAXZONES	8
 #define MINFRAGMENT	32
 
 static memzone_t*	zones[MAXZONES];
 static int		numzones;
 
 
-void Z_AddArea (void* base, int size)
+// Sets up an area as one free block.
+static void Z_InitArea (memzone_t* zone, int size, int wordsonly)
 {
     memblock_t*	block;
-    memzone_t*	zone;
 
-    if (numzones == MAXZONES || size < 1024)
-	return;
-
-    zone = (memzone_t *)base;
     zone->size = size & ~3;
+    zone->wordsonly = wordsonly;
 
     // set the entire zone to one free block
     zone->blocklist.next =
@@ -83,8 +86,39 @@ void Z_AddArea (void* base, int size)
     // NULL indicates a free block.
     block->user = NULL;
     BSET (block, zone->size - sizeof(memzone_t), 0);
+}
 
-    zones[numzones++] = zone;
+// (kept outside the areas, which can be lost)
+static int	zonesize[MAXZONES];
+static boolean	zonewords[MAXZONES];
+
+static void Z_NewArea (void* base, int size, int wordsonly)
+{
+    if (numzones == MAXZONES || size < 1024)
+	return;
+    Z_InitArea ((memzone_t *)base, size, wordsonly);
+    zonesize[numzones] = size;
+    zonewords[numzones] = wordsonly;
+    zones[numzones++] = (memzone_t *)base;
+}
+
+void Z_ResetWordAreas (void)
+{
+    int		i;
+
+    for (i=0 ; i<numzones ; i++)
+	if (zonewords[i])
+	    Z_InitArea (zones[i], zonesize[i], 1);
+}
+
+void Z_AddArea (void* base, int size)
+{
+    Z_NewArea (base, size, 0);
+}
+
+void Z_AddWordArea (void* base, int size)
+{
+    Z_NewArea (base, size, 1);
 }
 
 
@@ -274,19 +308,52 @@ void* Z_TryMalloc (int size, int tag, void* user)
 
     // Level data goes to the first area that has room; everything
     // else prefers the last one.  That keeps long-lived blocks apart.
+    // The word areas are left to Z_MallocWords.
     if (tag >= PU_LEVEL)
     {
 	for (i=0 ; i<numzones ; i++)
-	    if ( (p = Z_ZoneMalloc (zones[i], size, tag, user)) )
+	    if (!zonewords[i]
+		&& (p = Z_ZoneMalloc (zones[i], size, tag, user)) )
 		return p;
     }
     else
     {
 	for (i=numzones-1 ; i>=0 ; i--)
-	    if ( (p = Z_ZoneMalloc (zones[i], size, tag, user)) )
+	    if (!zonewords[i]
+		&& (p = Z_ZoneMalloc (zones[i], size, tag, user)) )
 		return p;
     }
     return NULL;
+}
+
+void* Z_MallocWords (int size, int tag, void* user)
+{
+    int		i;
+    void*	p;
+
+    for (i=0 ; i<numzones ; i++)
+	if (zonewords[i]
+	    && (p = Z_ZoneMalloc (zones[i], ((size+3)&~3) + sizeof(memblock_t),
+				  tag, user)) )
+	    return p;
+    return Z_Malloc (size, tag, user);
+}
+
+void Z_ClearWords (void* dest, int size)
+{
+    volatile unsigned int*	d = dest;
+
+    for (size >>= 2 ; size > 0 ; size--)
+	*d++ = 0;
+}
+
+void Z_CopyWords (void* dest, const void* src, int size)
+{
+    volatile unsigned int*		d = dest;
+    const volatile unsigned int*	s = src;
+
+    for (size >>= 2 ; size > 0 ; size--)
+	*d++ = *s++;
 }
 
 void* Z_Malloc (int size, int tag, void* user)
@@ -378,7 +445,7 @@ void Z_ChangeTag2 (void* ptr, int tag)
 //
 // Z_FreeMemory: free + purgable bytes.
 //
-int Z_FreeMemory (void)
+static int Z_FreeIn (int wordsonly)
 {
     memblock_t*		block;
     int			free;
@@ -387,6 +454,7 @@ int Z_FreeMemory (void)
     free = 0;
     
     for (i=0 ; i<numzones ; i++)
+    if (zonewords[i] == wordsonly)
     for (block = zones[i]->blocklist.next ;
 	 block != &zones[i]->blocklist;
 	 block = block->next)
@@ -397,6 +465,16 @@ int Z_FreeMemory (void)
     return free;
 }
 
+int Z_FreeMemory (void)
+{
+    return Z_FreeIn (0);
+}
+
+int Z_FreeWordMemory (void)
+{
+    return Z_FreeIn (1);
+}
+
 int Z_LargestFree (void)
 {
     memblock_t*		block;
@@ -404,6 +482,7 @@ int Z_LargestFree (void)
     int			i;
 
     for (i=0 ; i<numzones ; i++)
+    if (!zonewords[i])
     for (block = zones[i]->blocklist.next ;
 	 block != &zones[i]->blocklist;
 	 block = block->next)
@@ -414,12 +493,23 @@ int Z_LargestFree (void)
     return best - (int)sizeof(memblock_t);
 }
 
-int Z_TotalMemory (void)
+static int Z_TotalIn (int wordsonly)
 {
     int		i;
     int		total = 0;
 
     for (i=0 ; i<numzones ; i++)
-	total += zones[i]->size;
+	if (zonewords[i] == wordsonly)
+	    total += zones[i]->size;
     return total;
+}
+
+int Z_TotalMemory (void)
+{
+    return Z_TotalIn (0);
+}
+
+int Z_TotalWordMemory (void)
+{
+    return Z_TotalIn (1);
 }

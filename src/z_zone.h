@@ -31,9 +31,20 @@
 void	Z_Init (void);
 // Hands a memory area to the allocator (called by Z_Init via I_ZoneAreas).
 void	Z_AddArea (void* base, int size);
+// An area that must only be accessed 32 bits at a time (the calculator's
+// PRAM0).  Only Z_MallocWords puts anything there.
+void	Z_AddWordArea (void* base, int size);
+// Empties the word areas (their memory was lost).
+void	Z_ResetWordAreas (void);
 void*	Z_Malloc (int size, int tag, void *ptr);
 // Like Z_Malloc, but returns NULL instead of failing.
 void*	Z_TryMalloc (int size, int tag, void *ptr);
+// For objects that are only ever read and written as whole 32 bit words
+// (mobj_t): word areas first, then the ordinary heap.
+void*	Z_MallocWords (int size, int tag, void *ptr);
+// Clears / copies such objects (size: a multiple of 4).
+void	Z_ClearWords (void* dest, int size);
+void	Z_CopyWords (void* dest, const void* src, int size);
 void    Z_Free (void *ptr);
 void    Z_FreeTags (int lowtag, int hightag);
 void    Z_CheckHeap (void);
@@ -41,6 +52,9 @@ void    Z_ChangeTag2 (void *ptr, int tag);
 int     Z_FreeMemory (void);
 int     Z_LargestFree (void);
 int     Z_TotalMemory (void);
+// The same for the word areas only.
+int     Z_FreeWordMemory (void);
+int     Z_TotalWordMemory (void);
 
 #define Z_ChangeTag(p,t) Z_ChangeTag2(p,t)
 

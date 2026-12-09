@@ -64,9 +64,12 @@ R_StoreWallRange
 //
 // R_ClearDrawSegs
 //
+// rebuilt every frame: on-chip memory, see FRAME_XYRAM in i_system.h
+static drawseg_t	drawsegs_mem[MAXDRAWSEGS] FRAME_XYRAM;
+
 void R_InitDrawSegs (void)
 {
-    drawsegs = Z_Malloc (MAXDRAWSEGS*sizeof(drawseg_t), PU_STATIC, 0);
+    drawsegs = drawsegs_mem;
 }
 
 void R_ClearDrawSegs (void)
@@ -93,7 +96,8 @@ typedef	struct
 
 // newend is one past the last valid seg
 cliprange_t*	newend;
-cliprange_t	solidsegs[MAXSEGS];
+// (rebuilt for every frame: on-chip memory on the calculator)
+cliprange_t	solidsegs[MAXSEGS] FRAME_ILRAM;
 
 
 

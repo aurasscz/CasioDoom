@@ -208,8 +208,8 @@ static void P_LoadBlockMap (const char* mapname)
     bmapwidth = blockmaplump[2];
     bmapheight = blockmaplump[3];
 	
-    // clear out mobj chains
-    count = sizeof(*blocklinks)* bmapwidth*bmapheight;
+    // clear out mobj chains (hashed, see BLOCKHASH in p_local.h)
+    count = sizeof(*blocklinks) * BLOCKHASH;
     blocklinks = Z_Malloc (count,PU_LEVEL, 0);
     memset (blocklinks, 0, count);
 }

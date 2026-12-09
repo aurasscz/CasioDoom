@@ -1,6 +1,6 @@
 # PC test build of CasioDoom (head-less, see i_host.c)
 CC      ?= gcc
-CFLAGS  ?= -O2 -g -Wall -Wno-unused-but-set-variable -Wno-parentheses \
+CFLAGS  ?= -O2 -g -std=gnu11 -Wall -Wno-unused-but-set-variable -Wno-parentheses \
            -Werror=int-conversion -Werror=incompatible-pointer-types \
            -Werror=implicit-function-declaration -fno-strict-aliasing
 SRC     := $(wildcard ../*.c) i_host.c

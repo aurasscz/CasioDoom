@@ -552,9 +552,10 @@ P_SpawnMobj
     int		lastlook;
 
     isstatic = P_IsStaticType (type);
-    mobj = Z_Malloc (isstatic ? MOBJ_STATICSIZE : (int)sizeof(*mobj),
-		     PU_LEVEL, NULL);
-    memset (mobj, 0, isstatic ? MOBJ_STATICSIZE : (int)sizeof (*mobj));
+    // (in PRAM0 on the calculator when it can: whole words only)
+    mobj = Z_MallocWords (isstatic ? MOBJ_STATICSIZE : (int)sizeof(*mobj),
+			  PU_LEVEL, NULL);
+    Z_ClearWords (mobj, isstatic ? MOBJ_STATICSIZE : (int)sizeof (*mobj));
     info = &mobjinfo[type];
 	
     mobj->type = type;
@@ -757,10 +758,12 @@ void P_SpawnMapThing (const mapthing_t* mthing, int index)
     if (i==NUMMOBJTYPES)
 	return;
 		
-    // CasioDoom: when the heap is nearly full, leave out pure scenery
-    // (lamps, corpses, ...) so that the level can still be played.
+    // CasioDoom: when the memory for things is nearly full, leave out
+    // pure scenery (lamps, corpses, ...) so that the level can still be
+    // played.  Things go to the word areas (PRAM0) if there are any.
     if (!(mobjinfo[i].flags & (MF_SPECIAL|MF_SHOOTABLE|MF_COUNTKILL|MF_COUNTITEM))
-	&& Z_FreeMemory () < LOWMEMORY)
+	&& (Z_TotalWordMemory () ? Z_FreeWordMemory () : Z_FreeMemory ())
+	   < LOWMEMORY)
 	return;
 
     // don't spawn keycards and players in deathmatch
