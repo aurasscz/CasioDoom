@@ -512,7 +512,10 @@ P_LookForPlayers
 	
     for ( ; ; actor->lastlook = (actor->lastlook+1)&3 )
     {
-	if (!playeringame[actor->lastlook])
+	// CasioDoom: there is only one player (MAXPLAYERS), but the loop
+	// still goes over the original four, which keeps demos in sync.
+	if (actor->lastlook >= MAXPLAYERS
+	    || !playeringame[actor->lastlook])
 	    continue;
 			
 	if (c++ == 2
