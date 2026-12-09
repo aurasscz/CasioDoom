@@ -21,6 +21,9 @@
 #include <gint/bfile.h>
 #include <gint/kmalloc.h>
 #include <gint/hardware.h>
+#include <gint/clock.h>
+#include <gint/mpu/cpg.h>
+#include <gint/mpu/power.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -54,7 +57,19 @@ enum
 // How much of the system heap is left to the OS (BFile needs some).
 #define OSHEAP_RESERVE	(12*1024)
 // ...and of gint's own arena.
-#define URAM_RESERVE	1536
+#define URAM_RESERVE	1024
+// The system heap can be split into several free blocks.
+#define MAXOSBLOCKS	6
+
+// PRAM0, the program memory of the SH7305's sound processor (SPU), which
+// these calculators do not use: 160 KB at a fixed address, but it only
+// works with 32 bit reads and writes.  gint's SPU driver, which calling
+// spu_zero() links in, powers the SPU up and maps all of PRAM0 here.
+// The things of a level (mobj_t, see p_mobj.h) are kept in it.
+#define PRAM0		((volatile uint32_t *)0xfe200000)
+#define PRAM0_SIZE	(160*1024)
+#define PRAM0_CANARY	0xd00dfeedu
+extern int spu_zero (void);
 
 
 //
@@ -86,10 +101,121 @@ void I_Init (void)
 //
 // MEMORY
 //
+// Size of the largest block the system heap can give right now.
+static int I_LargestOSBlock (void)
+{
+    int		lo = 0;			// known to work
+    int		hi = 512*1024;		// assumed not to work
+    void*	p;
+
+    while (hi - lo > 64)
+    {
+	int mid = ((lo + hi) / 2) & ~63;
+	p = kmalloc (mid, "_os");
+	if (p)
+	{
+	    kfree (p);
+	    lo = mid;
+	}
+	else
+	    hi = mid;
+    }
+    return lo;
+}
+
+//
+// PRAM0
+//
+static int		pramsize;	// bytes handed to the zone, 0 = none
+static int		heapsize;	// ordinary heap, for the start screen
+
+// gint does not restore the SPU clocks when it comes back from the OS:
+// make sure they still run (it is what gint's SPU driver does at start).
+static void I_PramWake (void)
+{
+    if (!pramsize)
+	return;
+    SH7305_CPG.FSICLKCR.CLKSTP = 0;
+    SH7305_CPG.SPUCLKCR.CLKSTP = 0;
+    SH7305_POWER.MSTPCR2.FSI_SPU = 0;
+}
+
+// Returns how many bytes from the start of PRAM0 hold what is written.
+static int I_PramTest (void)
+{
+    volatile uint32_t*	p = PRAM0;
+    int			n = PRAM0_SIZE / 4;
+    int			i;
+    int			pass;
+    uint32_t		v;
+
+    for (pass = 0 ; pass < 2 ; pass++)
+    {
+	for (i = 0 ; i < n ; i++)
+	{
+	    v = (uint32_t)i * 0x9e3779b9u ^ (pass ? 0xa5c3f00fu : 0x5a3c0ff0u);
+	    p[i] = v;
+	}
+	for (i = 0 ; i < n ; i++)
+	{
+	    v = (uint32_t)i * 0x9e3779b9u ^ (pass ? 0xa5c3f00fu : 0x5a3c0ff0u);
+	    if (p[i] != v)
+		break;
+	}
+	n = i;
+    }
+    for (i = 0 ; i < n ; i++)
+	p[i] = 0;
+    return n * 4;
+}
+
+static void I_PramInit (void)
+{
+    int		size;
+
+    // Hold [F1] while DOOM starts to leave PRAM0 alone.
+    sleep_ms (30);
+    clearevents ();
+    if (keydown (KEY_F1))
+	return;
+
+    spu_zero ();
+    size = I_PramTest () & ~4095;
+    if (size < 16*1024)
+	return;
+
+    // the last word tells whether the memory survived a trip to the OS
+    size -= 4;
+    PRAM0[size/4] = PRAM0_CANARY;
+    pramsize = size;
+    Z_AddWordArea ((void *)PRAM0, size);
+}
+
+// After the OS ran (main menu): if the calculator was switched off
+// meanwhile, PRAM0 may have lost what it held.
+static void I_PramCheck (void)
+{
+    if (!pramsize)
+	return;
+    I_PramWake ();
+    if (PRAM0[pramsize/4] == PRAM0_CANARY)
+	return;
+
+    PRAM0[pramsize/4] = PRAM0_CANARY;
+    Z_ResetWordAreas ();
+    if (gamestate == GS_LEVEL)
+	I_Error ("The calculator was\nswitched off while\nDOOM was in the\n"
+		 "background: the level\nis lost. Start DOOM\nagain.");
+}
+
 void I_ZoneAreas (void)
 {
     size_t	size;
     void*	p;
+    void*	block[MAXOSBLOCKS];
+    int		len[MAXOSBLOCKS];
+    int		n;
+    int		i;
 
     // What is left of the add-in's own RAM area.
     size = 0;
@@ -101,24 +227,40 @@ void I_ZoneAreas (void)
 	if (p)
 	    Z_AddArea (p, size);
     }
+    else if (p)
+	kfree (p);
 
-    // The biggest block the system heap will give us.
-    for (size = 512*1024 ; size >= 8*1024 ; size -= 4*1024)
+    // The system heap: take every free block of a useful size, the
+    // largest first (it can be fragmented; one block is not all of it).
+    for (n = 0 ; n < MAXOSBLOCKS ; n++)
     {
-	p = kmalloc (size, "_os");
-	if (p)
-	{
-	    if (size > OSHEAP_RESERVE + 8*1024)
-	    {
-		kfree (p);
-		size -= OSHEAP_RESERVE;
-		p = kmalloc (size, "_os");
-	    }
-	    if (p)
-		Z_AddArea (p, size);
+	len[n] = I_LargestOSBlock ();
+	if (len[n] < 2048)
 	    break;
+	block[n] = kmalloc (len[n], "_os");
+	if (!block[n])
+	    break;
+    }
+
+    // Give the OS back a contiguous piece for the file system, from the
+    // end of the largest block.
+    if (n > 0)
+    {
+	kfree (block[0]);
+	block[0] = NULL;
+	if (len[0] > OSHEAP_RESERVE + 4096)
+	{
+	    len[0] -= OSHEAP_RESERVE;
+	    block[0] = kmalloc (len[0], "_os");
 	}
     }
+
+    for (i = 0 ; i < n ; i++)
+	if (block[i])
+	    Z_AddArea (block[i], len[i]);
+    heapsize = Z_TotalMemory ();
+
+    I_PramInit ();
 }
 
 
@@ -195,10 +337,21 @@ static void I_MakePath (const char* name)
     fpath[i] = 0;
 }
 
+// Runs a function in the OS world (BFile).
+static int I_OS (gint_call_t call)
+{
+    int		rc = gint_world_switch (call);
+
+    I_PramWake ();
+    return rc;
+}
+
 static int os_open (void)
 {
-    int		size = 0;
+    // (static, like gint's own Fugue code: the OS gets its address)
+    static int	size;
 
+    size = 0;
     if (fwriting)
     {
 	BFile_Remove (fpath);
@@ -233,7 +386,7 @@ boolean I_FileOpen (const char* name, boolean write)
 {
     I_MakePath (name);
     fwriting = write;
-    ffd = gint_world_switch (GINT_CALL (os_open));
+    ffd = I_OS (GINT_CALL (os_open));
     return ffd >= 0;
 }
 
@@ -246,7 +399,7 @@ int I_FileRead (void* buf, int len)
     fbuf = buf;
     flen = len;
     fwhence = -1;
-    n = gint_world_switch (GINT_CALL (os_read));
+    n = I_OS (GINT_CALL (os_read));
     return n < 0 ? 0 : n;
 }
 
@@ -262,14 +415,14 @@ int I_FileWrite (const void* buf, int len)
     flen = len & ~1;
     rc = 0;
     if (flen)
-	rc = gint_world_switch (GINT_CALL (os_write));
+	rc = I_OS (GINT_CALL (os_write));
     if (rc >= 0 && (len & 1))
     {
 	even[0] = ((const byte *)buf)[len-1];
 	even[1] = 0;
 	fbuf = even;
 	flen = 2;
-	rc = gint_world_switch (GINT_CALL (os_write));
+	rc = I_OS (GINT_CALL (os_write));
     }
     return rc < 0 ? 0 : len;
 }
@@ -277,7 +430,7 @@ int I_FileWrite (const void* buf, int len)
 void I_FileClose (void)
 {
     if (ffd >= 0)
-	gint_world_switch (GINT_CALL (os_close));
+	I_OS (GINT_CALL (os_close));
     ffd = -1;
 }
 
@@ -318,6 +471,9 @@ static void I_Progress (const char* text, int done, int total)
     drect_border (10, 40, 117, 48, C_WHITE, 1, C_BLACK);
     if (total > 0)
 	drect (12, 42, 12 + (int)((long long)done * 103 / total), 46, C_BLACK);
+    // how much memory DOOM got: heap + PRAM0, in KB
+    dprint (1, 56, C_BLACK, "RAM %dK  PRAM0 %dK",
+	    heapsize >> 10, pramsize >> 10);
     dupdate ();
 }
 
@@ -342,7 +498,7 @@ const wadfrag_t* I_MapWad (int* count)
 
     if (!I_FileOpen (WADNAME, false))
 	I_Error (WADNAME " not found.\nCopy it to the\nstorage memory.");
-    size = gint_world_switch (GINT_CALL (os_size));
+    size = I_OS (GINT_CALL (os_size));
     if (size < 64)
 	I_Error (WADNAME " is empty.");
 
@@ -357,7 +513,7 @@ const wadfrag_t* I_MapWad (int* count)
 	fbuf = buf;
 	flen = size - ofs < READCHUNK ? size - ofs : READCHUNK;
 	fwhence = ofs;
-	n = gint_world_switch (GINT_CALL (os_read));
+	n = I_OS (GINT_CALL (os_read));
 	if (n <= 0)
 	    I_Error ("Cannot read " WADNAME);
 
@@ -485,6 +641,7 @@ void I_StartTic (void)
 	    if (kev.type == KEYEV_DOWN)
 	    {
 		gint_osmenu ();
+		I_PramCheck ();
 		clearevents ();
 	    }
 	    continue;

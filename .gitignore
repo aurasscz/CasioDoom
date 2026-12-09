@@ -6,3 +6,4 @@ src/host/doomhost
 *.WAD
 build-fx/
 __pycache__/
+*.g1a

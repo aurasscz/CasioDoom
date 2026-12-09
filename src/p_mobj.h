@@ -203,50 +203,59 @@ typedef enum
 
 
 // Map Object definition.
+//
+// CasioDoom: on the calculator the things live in PRAM0, a memory of the
+// SH7305 sound processor that only supports 32 bit accesses (see
+// Z_MallocWords).  Every field is therefore a full word, and volatile:
+// the compiler must read and write each field as one 32 bit access, it
+// must not test a flag with a byte load, for instance.  Clear and copy
+// mobjs with Z_ClearWords / Z_CopyWords, never with memset / memcpy or a
+// structure assignment.
+//
 typedef struct mobj_s
 {
     // List: thinker links.
     thinker_t		thinker;
 
     // Info for drawing: position.
-    fixed_t		x;
-    fixed_t		y;
-    fixed_t		z;
+    volatile fixed_t	x;
+    volatile fixed_t	y;
+    volatile fixed_t	z;
 
     // More list: links in sector (if needed)
-    struct mobj_s*	snext;
-    struct mobj_s*	sprev;
+    struct mobj_s* volatile	snext;
+    struct mobj_s* volatile	sprev;
 
     //More drawing info: to determine current sprite.
-    angle_t		angle;	// orientation
-    short		sprite;	// used to find patch_t and flip value
-    unsigned short	frame;	// might be ORed with FF_FULLBRIGHT
+    volatile angle_t	angle;	// orientation
+    volatile int	sprite;	// used to find patch_t and flip value
+    volatile int	frame;	// might be ORed with FF_FULLBRIGHT
 
     // Interaction info, by BLOCKMAP.
     // Links in blocks (if needed).
-    struct mobj_s*	bnext;
-    struct mobj_s*	bprev;
+    struct mobj_s* volatile	bnext;
+    struct mobj_s* volatile	bprev;
     
-    const struct subsector_s*	subsector;
+    const struct subsector_s* volatile	subsector;
 
     // The closest interval over all contacted Sectors.
-    fixed_t		floorz;
-    fixed_t		ceilingz;
+    volatile fixed_t	floorz;
+    volatile fixed_t	ceilingz;
 
     // For movement checking.
-    fixed_t		radius;
-    fixed_t		height;	
+    volatile fixed_t	radius;
+    volatile fixed_t	height;	
 
-    const mobjinfo_t*	info;	// &mobjinfo[mobj->type]
-    const state_t*	state;
-    int			flags;
+    const mobjinfo_t* volatile	info;	// &mobjinfo[mobj->type]
+    const state_t* volatile	state;
+    volatile int	flags;
 
-    short		type;
-    short		tics;	// state tic counter
-    short		health;
+    volatile int	type;
+    volatile int	tics;	// state tic counter
+    volatile int	health;
 
     // For nightmare respawn: index of the map thing, -1 = none.
-    short		spawnpoint;	
+    volatile int	spawnpoint;	
 
     //
     // CasioDoom: everything above is all that scenery and pickups need.
@@ -256,35 +265,35 @@ typedef struct mobj_s
     //
 
     // Momentums, used to update position.
-    fixed_t		momx;
-    fixed_t		momy;
-    fixed_t		momz;
+    volatile fixed_t	momx;
+    volatile fixed_t	momy;
+    volatile fixed_t	momz;
 
     // Thing being chased/attacked (or NULL),
     // also the originator for missiles.
-    struct mobj_s*	target;
+    struct mobj_s* volatile	target;
 
     // Additional info record for player avatars only.
     // Only valid if type == MT_PLAYER
-    struct player_s*	player;
+    struct player_s* volatile	player;
 
     // Thing being chased/attacked for tracers.
-    struct mobj_s*	tracer;	
+    struct mobj_s* volatile	tracer;	
     
-    short		movecount;	// when 0, select a new dir
+    volatile int	movecount;	// when 0, select a new dir
 
     // Reaction time: if non 0, don't attack yet.
     // Used by player to freeze a bit after teleporting.
-    short		reactiontime;   
+    volatile int	reactiontime;   
 
     // If >0, the target will be chased
     // no matter what (even if shot)
-    short		threshold;
+    volatile int	threshold;
 
     // Movement direction, movement generation (zig-zagging).
-    signed char		movedir;	// 0-7
+    volatile int	movedir;	// 0-7
     // Player number last looked for.
-    signed char		lastlook;	
+    volatile int	lastlook;	
 
 } mobj_t;
 

@@ -8,11 +8,11 @@ calculator, as an add-in: 128×64 pixels, 1 bit per pixel, no sound.
 > **Status: not yet tested on a real calculator.**
 > The engine is complete and runs in a PC test build that uses exactly the
 > same code as the calculator (it replays the original `DEMO1–3` in sync with
-> the original game). The calculator code compiles with `sh-elf-gcc` against
-> the gint headers, but the final `.g1a` has not been linked or run on real
-> hardware. The riskiest parts are locating the WAD inside flash memory and
-> the amount of free RAM (see [How it works](#how-it-works)). Expect the
-> first run to need some tuning.
+> the original game). The add-in builds with the current fxSDK (gint 2.11,
+> GCC 14). The first test on a real fx-9860GIII stopped at start-up with
+> *Out of memory*: an add-in gets only ≈ 37 KB of heap there, far less than
+> expected, so the memory layout was reworked (see
+> [Memory](#memory)). That version has not run on hardware yet.
 
 ## Why
 
@@ -64,22 +64,54 @@ one level. A converter (`tools/wad2calc.py`) turns a DOOM WAD into a
 pointer-free structures. At start-up the add-in locates every sector of that
 file in the flash chip, which is visible in the CPU's address space, and
 then reads level geometry, textures and sprites **directly from flash**.
-Only what changes during play lives in RAM:
+Only what changes during play lives in RAM (see [Memory](#memory)).
 
-| | size |
-|---|---|
-| 128×64 frame buffer (64 grey levels) + 1-bit copy | 9 KB |
-| renderer work tables | ≈ 24 KB |
-| other (HUD, tables, keys…) | ≈ 4 KB |
-| static variables | 4 KB |
-| level state (sectors, lines, things, monsters) | 21–72 KB depending on the level |
+### Memory
 
-To make that possible the level data is split into a constant part in flash
+On an fx-9860GIII an add-in gets much less RAM than the hardware has: gint
+leaves ≈ 4.7 KB of its own 32 KB area, and the system heap gives one block
+of 32 KB (the start-up error on the first real test printed exactly that).
+The upper half of the 512 KB RAM is used by the OS on these models and is
+off limits. So the game spreads its data over several kinds of memory:
+
+| where | what | size |
+|---|---|---|
+| heap (gint area + system heap) | 128×64 frame buffer + 1-bit copy | 9 KB |
+| | sectors, lines, sides, other level state | 9–21 KB depending on the level |
+| | HUD, tables, keys… | ≈ 4 KB |
+| on-chip XYRAM / ILRAM | renderer per-frame tables (visplanes, drawsegs, openings, clip lists) | ≈ 20 KB |
+| SPU memory PRAM0 | things: monsters, items, scenery (`mobj_t`) | 11–60 KB depending on the level and skill |
+| static variables | | 6 KB (gint's fixed RAM section, nearly full) |
+
+- **The heap** is every free block of the system heap (it can be split
+  into several) plus what is left of gint's area. 12 KB of the system heap
+  are given back to the OS: the file system needs them for saving.
+- **On-chip memory** (16 KB XYRAM and 4 KB ILRAM inside the CPU) is wiped
+  by gint whenever the OS runs (file access, the MENU key), so only tables
+  that are rebuilt for every frame are kept there.
+- **PRAM0** is 160 KB of program memory of the sound processor, which the
+  calculator does not use. It can only be read and written 32 bits at a
+  time, so `mobj_t` consists of 32-bit fields only and is copied and
+  cleared with word loops (`Z_MallocWords`, `Z_CopyWords` in `z_zone.c`).
+  If PRAM0 fails the start-up test the things go to the heap as before
+  (then only the smallest levels fit). Hold **`F1`** while the add-in
+  starts to skip PRAM0 deliberately. PRAM0 is probably cleared when the
+  calculator switches itself off while DOOM is in the background; DOOM
+  detects that and stops with a message instead of running on with
+  garbage.
+- The per-block thing lists of the blockmap are hashed into 256 lists
+  (1 KB) instead of one per block (up to 13 KB on large levels).
+
+The loading screen shows how much memory DOOM got, e.g. `RAM 37K PRAM0
+159K`. Peak heap use measured in the PC build with the calculator's
+amounts: 24–34 KB on E1M1–E1M9, with 11–60 KB of PRAM0.
+
+To make it fit at all the level data is split into a constant part in flash
 and a small mutable part in RAM, a pressed switch is one bit per wall side,
 scrolling walls are handled by the renderer, the state and monster tables
 are constants in ROM, and things that never move use only part of `mobj_t`.
-When memory runs low the game leaves out pure scenery (lamps, corpses) while
-loading a level.
+When memory still runs low the game leaves out pure scenery (lamps,
+corpses) while loading a level.
 
 **Converter.** It drops sound and music, converts the palette to 64 grey
 levels, composes and shrinks wall textures, sprites and flats, and replaces
@@ -114,8 +146,8 @@ the logic is intact.
    fxsdk build-fx          # produces CasioDoom.g1a
    ```
 
-   `.github/workflows/build.yml` is meant to do the same on GitHub Actions
-   and publish the `.g1a` as an artifact; it has not been run yet.
+   `.github/workflows/build.yml` does the same on GitHub Actions and
+   publishes the `.g1a` as an artifact (*Actions → build → Artifacts*).
 
 3. **Install.** On the calculator run *MEMORY → Storage Memory →
    Optimization* first (important: `DOOM.CWD` should lie contiguously in
@@ -123,7 +155,8 @@ the logic is intact.
    storage memory over USB and start the **DOOM** add-in.
 
 Saved games (`DOOMSAV0.DSG`…`DOOMSAV5.DSG`) and settings (`DOOM.CFG`) are
-written to the storage memory.
+written to the storage memory. Saved games from an older build of the
+add-in are not accepted by a newer one when the layout of `mobj_t` changed.
 
 ## Controls
 
@@ -159,9 +192,13 @@ src/host/doomhost -wad test.cwd -warp 1 1 -frames 300 -dump frames -every 20 \
 src/host/doomhost -wad test.cwd -playdemo DEMO1 -frames 3000   # sync test
 ```
 
-Other options: `-heap N`, `-frag N` (simulate a fragmented file),
-`-skill 1-5`, `-exitlevel T`, `-finale T`. On exit it prints how much RAM
-the level would need on the calculator.
+Other options: `-heap N` (default 37552, the heap a real fx-9860GIII
+gives; 1.5 times that in a 64-bit build, whose structures are bigger),
+`-pram N` (PRAM0 size, default 160 KB; `-pram 0` = no PRAM0), `-frag N`
+(simulate a fragmented file), `-skill 1-5`, `-exitlevel T`, `-finale T`.
+On exit it prints how much heap and PRAM0 the level used.
+`make -C src/host clean all CC="gcc -m32"` builds it with the
+calculator's structure sizes.
 
 ## Layout
 
