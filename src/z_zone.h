@@ -36,6 +36,8 @@ void	Z_AddArea (void* base, int size);
 void	Z_AddWordArea (void* base, int size);
 // Empties the word areas (their memory was lost).
 void	Z_ResetWordAreas (void);
+// Whether a block lies in a word area.
+int	Z_InWordArea (const void* ptr);
 void*	Z_Malloc (int size, int tag, void *ptr);
 // Like Z_Malloc, but returns NULL instead of failing.
 void*	Z_TryMalloc (int size, int tag, void *ptr);

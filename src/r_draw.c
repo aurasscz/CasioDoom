@@ -205,6 +205,7 @@ fixed_t			ds_ystep;
 
 // start of a (64>>gfxshift) square tile image 
 const byte*		ds_source;	
+const byte*		ds_sectors[8];
 
 
 //
@@ -249,5 +250,37 @@ void R_DrawSpan (void)
 	xfrac += ds_xstep; 
 	yfrac += ds_ystep;
 	
+    } while (count--); 
+}
+
+void R_DrawSpanSplit (void) 
+{ 
+    fixed_t		xfrac;
+    fixed_t		yfrac; 
+    byte*		dest; 
+    int			count;
+    int			spot; 
+    int			bits = 6 - gfxshift;
+    int			mask = (1 << bits) - 1;
+    int			shift = FRACBITS + gfxshift;
+    const lighttable_t*	colormap = ds_colormap;
+	 
+    if (ds_x2 < ds_x1
+	|| ds_x1<0
+	|| ds_x2>=SCREENWIDTH  
+	|| (unsigned)ds_y>=SCREENHEIGHT)
+	return;
+    
+    xfrac = ds_xfrac; 
+    yfrac = ds_yfrac; 
+    dest = screens[0] + ds_y*SCREENWIDTH + ds_x1;
+    count = ds_x2 - ds_x1; 
+
+    do 
+    {
+	spot = (((yfrac>>shift)&mask)<<bits) + ((xfrac>>shift)&mask);
+	*dest++ = colormap[ds_sectors[spot >> 9][spot & 511]];
+	xfrac += ds_xstep; 
+	yfrac += ds_ystep;
     } while (count--); 
 } 

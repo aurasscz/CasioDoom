@@ -37,6 +37,13 @@ static unsigned short	copyclock;
 
 static const wadfrag_t*	lastfrag;
 
+// The fragments sorted by their address, for W_Rebase.  The file system
+// may scatter the file sector by sector, so there can be thousands.
+static const wadfrag_t**	bybase;
+static const byte*		lowbase;	// all of them lie in
+static const byte*		highend;	// [lowbase, highend)
+static const wadfrag_t*	rebasefrag;
+
 
 // Finds the fragment holding a file offset.
 static const wadfrag_t* W_Frag (unsigned int ofs)
@@ -102,14 +109,54 @@ static const lumpinfo_t* W_Info (int lump)
 }
 
 
+void W_SetFrags (const wadfrag_t* f, int n)
+{
+    const wadfrag_t*	t;
+    int			gap;
+    int			i;
+    int			j;
+
+    frags = f;
+    numfrags = n;
+    lastfrag = NULL;
+    rebasefrag = NULL;
+
+    // Only 32-bit words, so the index can live in PRAM0 like the list.
+    // (An index in a word area that was reset is gone already.)
+    if (bybase && !Z_InWordArea (bybase))
+	Z_Free (bybase);
+    bybase = Z_MallocWords ((n ? n : 1) * sizeof(*bybase), PU_STATIC, 0);
+    for (i=0 ; i<n ; i++)
+	bybase[i] = &f[i];
+
+    // Shell sort by address; the file system mostly keeps the pieces in
+    // order, so this is quick.
+    for (gap = n/2 ; gap > 0 ; gap = gap == 2 ? 1 : gap * 5 / 11)
+	for (i=gap ; i<n ; i++)
+	{
+	    t = bybase[i];
+	    for (j=i ; j>=gap && bybase[j-gap]->base > t->base ; j-=gap)
+		bybase[j] = bybase[j-gap];
+	    bybase[j] = t;
+	}
+
+    lowbase = highend = NULL;
+    for (i=0 ; i<n ; i++)
+    {
+	if (!lowbase || f[i].base < lowbase)
+	    lowbase = f[i].base;
+	if (!highend || f[i].base + f[i].len > highend)
+	    highend = f[i].base + f[i].len;
+    }
+}
+
+
 void W_Init (const wadfrag_t* f, int n)
 {
     const wadheader_t*	h;
     int			i;
 
-    frags = f;
-    numfrags = n;
-    lastfrag = NULL;
+    W_SetFrags (f, n);
 
     h = (const wadheader_t *)W_Ptr (0, sizeof(*h));
     if (!h || memcmp (h->magic, "CDWD", 4))
@@ -299,6 +346,32 @@ const byte* const* W_LumpSectors (int lump, int tag)
 }
 
 
+int W_FlatSectors (int lump, const byte* secs[W_MAXFLATSECS])
+{
+    const lumpinfo_t*	l;
+    unsigned int	i;
+    unsigned int	len;
+    int			rc = 1;
+
+    if ((unsigned)lump >= (unsigned)numlumps)
+	I_Error ("W_FlatSectors: %i >= numlumps",lump);
+    l = W_Info (lump);
+    if (l->filepos % W_SECTOR || l->size > W_MAXFLATSECS * W_SECTOR)
+	return 0;
+    for (i=0 ; i*W_SECTOR < l->size ; i++)
+    {
+	len = l->size - i * W_SECTOR;
+	secs[i] = W_Ptr (l->filepos + i * W_SECTOR,
+			 len < W_SECTOR ? len : W_SECTOR);
+	if (!secs[i])
+	    I_Error ("W_FlatSectors: hole in WAD");
+	if (secs[i] != secs[0] + i * W_SECTOR)
+	    rc = 2;
+    }
+    return rc;
+}
+
+
 int W_RecordCount (int lump, int recsize)
 {
     int		len = W_LumpLength (lump);
@@ -360,22 +433,51 @@ const void* W_CachePatchName (const char* name, int tag)
 }
 
 
+// The fragment that holds address p, or NULL (a copy on the heap).
+static const wadfrag_t* W_FragAt (const byte* p)
+{
+    const wadfrag_t*	f;
+    int			lo = 0;
+    int			hi = numfrags - 1;
+    int			mid;
+    int			i;
+
+    if (p < lowbase || p >= highend)
+	return NULL;
+
+    // the last fragment that starts at or before p...
+    while (lo < hi)
+    {
+	mid = (lo + hi + 1) >> 1;
+	if (bybase[mid]->base <= p)
+	    lo = mid;
+	else
+	    hi = mid - 1;
+    }
+    f = bybase[lo];
+    if ((unsigned)(p - f->base) < f->len)
+	return f;
+
+    // ...unless two pieces of the file with the same contents were found
+    // at overlapping places in flash
+    for (i=0 ; i<numfrags ; i++)
+	if ((unsigned)(p - frags[i].base) < frags[i].len)
+	    return &frags[i];
+    return NULL;
+}
+
 const byte* W_Rebase (const void* ptr, unsigned int ofs)
 {
-    static const wadfrag_t*	f;
-    const byte*			p = ptr;
-    const byte*			q;
-    int				i;
+    const wadfrag_t*	f = rebasefrag;
+    const byte*		p = ptr;
+    const byte*		q;
 
     if (!f || (unsigned)(p - f->base) >= f->len)
     {
-	// which fragment is it in?
-	for (i=0 ; i<numfrags ; i++)
-	    if ((unsigned)(p - frags[i].base) < frags[i].len)
-		break;
-	if (i == numfrags)
+	f = W_FragAt (p);
+	if (!f)
 	    return p + ofs;		// a copy on the heap
-	f = &frags[i];
+	rebasefrag = f;
     }
     if ((unsigned)(p - f->base) + ofs < f->len)
 	return p + ofs;

@@ -400,6 +400,12 @@ R_PointToDist
 	dx = dy;
 	dy = temp;
     }
+
+    // The view is right on the point: FixedDiv(0,0) would give MAXINT
+    // and an index far past the end of tantoangle (a crash here, where
+    // DOS just read garbage).
+    if (!dx)
+	return 0;
 	
     angle = (tantoangle[ FixedDiv(dy,dx)>>DBITS ]+ANG90) >> ANGLETOFINESHIFT;
 
