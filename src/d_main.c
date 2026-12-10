@@ -251,7 +251,7 @@ void D_PageTicker (void)
 void D_PageDrawer (void)
 {
     if (W_CheckNumForName (pagename) >= 0)
-	V_DrawPatch (0,0, 0, W_CacheLumpName(pagename, PU_CACHE));
+	V_DrawPatch (0,0, 0, W_CachePatchName (pagename, PU_CACHE));
     else
 	V_FillRect (0, 0, SCREENWIDTH, SCREENHEIGHT, V_WHITE);
 }

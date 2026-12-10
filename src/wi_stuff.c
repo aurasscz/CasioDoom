@@ -158,7 +158,7 @@ static void WI_slamBackground(void)
 
     V_FillRect (0, 0, SCREENWIDTH, SCREENHEIGHT, V_WHITE);
     if (W_CheckNumForName (name) >= 0)
-	V_DrawPatch (0, 0, 0, W_CacheLumpName (name, PU_CACHE));
+	V_DrawPatch (0, 0, 0, W_CachePatchName (name, PU_CACHE));
 }
 
 // The ticker is used to detect keys
@@ -197,7 +197,7 @@ static void WI_drawOnLnode (int n, const char* lump)
     if (W_CheckNumForName (lump) < 0)
 	return;
     V_DrawPatch (lnodes[wbs->epsd][n].x - 2, lnodes[wbs->epsd][n].y - 2, 0,
-		 W_CacheLumpName (lump, PU_CACHE));
+		 W_CachePatchName (lump, PU_CACHE));
 }
 
 static void WI_End(void)

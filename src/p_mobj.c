@@ -389,7 +389,7 @@ P_NightmareRespawn (mobj_t* mobj)
     // just like in the original (their spawn point was all zeros)
     static const mapthing_t nowhere = { 0, 0, 0, 0, 0 };
 
-    mthing = mobj->spawnpoint < 0 ? &nowhere : &mapthings[mobj->spawnpoint];
+    mthing = mobj->spawnpoint < 0 ? &nowhere : MAPTHING(mobj->spawnpoint);
     x = mthing->x << FRACBITS; 
     y = mthing->y << FRACBITS; 
 

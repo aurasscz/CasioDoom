@@ -32,7 +32,14 @@ import os
 import struct
 import sys
 
-VERSION = 3          # must match CWAD_VERSION in src/w_wad.h
+VERSION = 4          # must match CWAD_VERSION in src/w_wad.h
+
+# The calculator's file system stores DOOM.CWD in 512 byte sectors that
+# need not follow one another in flash.  Lumps that the engine reads in
+# place (level data, wall textures) start on a sector border and are laid
+# out so that no record, texture column or post list crosses one; see
+# W_LumpSectors in src/w_wad.c.
+SECTOR = 512
 
 # ----------------------------------------------------------------------------
 # Tables copied from the DOOM source (info.c, p_spec.c, p_switch.c)
@@ -399,6 +406,44 @@ def encode_posts(img, x):
     return bytes(out)
 
 
+class PatchData:
+    """A patch lump whose bytes depend on where it is put in the file: the
+    engine reads patches in place, so the header with the column table and
+    each column's post list must not cross a sector border (W_CachePatchNum
+    in src/w_wad.c)."""
+
+    def __init__(self, hdr, cols, pack):
+        self.hdr = hdr
+        self.cols = cols
+        self.pack = pack
+        self.head = len(hdr) + 2 * len(cols)
+        assert self.head <= SECTOR
+        for c in cols:
+            if len(c) > SECTOR:
+                raise SystemExit("patch column too big")
+
+    def fits(self, base):
+        """Can the header and column table start at file offset base?"""
+        return base // SECTOR == (base + self.head - 1) // SECTOR
+
+    def build(self, base):
+        ofs = self.head
+        tab = bytearray()
+        body = bytearray()
+        seen = {}
+        for c in self.cols:
+            if c not in seen:
+                pos = base + ofs + len(body)
+                if pos // SECTOR != (pos + len(c) - 1) // SECTOR:
+                    body += bytes(SECTOR - pos % SECTOR)
+                if ofs + len(body) > 0xffff:
+                    raise SystemExit("patch too big")
+                seen[c] = ofs + len(body)
+                body += c
+            tab += self.pack("H", seen[c])
+        return self.hdr + bytes(tab) + bytes(body)
+
+
 # ----------------------------------------------------------------------------
 # Converter
 # ----------------------------------------------------------------------------
@@ -411,6 +456,8 @@ class Converter:
         self.shift = args.shift
         self.ws = WadSet(args.wads)
         self.out = {}          # name -> bytes
+        self.aligned = set()   # lumps that must start on a sector border
+        self.patches = {}      # name -> PatchData (placed by layout())
         self.log = []
         self.make_gray()
 
@@ -419,11 +466,33 @@ class Converter:
     def pack(self, fmt, *v):
         return struct.pack(self.E + fmt, *v)
 
-    def add(self, name, data):
+    def add(self, name, data, aligned=False):
         assert len(name) <= 8, name
         if name in self.out:
             raise SystemExit("duplicate lump " + name)
+        if isinstance(data, PatchData):
+            self.patches[name] = data
+            data = data.build(0)       # the size, near enough
         self.out[name] = bytes(data)
+        if aligned:
+            self.aligned.add(name)
+
+    def add_table(self, name, data, size):
+        assert len(data) % size == 0, name
+        self.add_records(name, [data[i:i + size]
+                                for i in range(0, len(data), size)], size)
+
+    def add_records(self, name, recs, size):
+        """An array lump read with W_REC(): SECTOR // size records in each
+        sector, so that none crosses a sector border."""
+        per = SECTOR // size
+        out = bytearray()
+        for i, r in enumerate(recs):
+            assert len(r) == size, (name, len(r), size)
+            if i and i % per == 0 and len(out) % SECTOR:
+                out += bytes(SECTOR - len(out) % SECTOR)
+            out += r
+        self.add(name, out, True)
 
     def make_gray(self):
         pal = self.ws.get("PLAYPAL")
@@ -453,20 +522,7 @@ class Converter:
             ww, left, top = img.w, img.left, img.top
         cols = [encode_posts(data, x) for x in range(data.w)]
         hdr = self.pack("hhhhhh", data.w, data.h, left, top, ww, 0)
-        ofs = 12 + 2 * data.w
-        tab = bytearray()
-        body = bytearray()
-        seen = {}
-        for c in cols:
-            if c in seen:
-                tab += self.pack("H", seen[c])
-                continue
-            if ofs + len(body) > 0xffff:
-                raise SystemExit("patch too big")
-            seen[c] = ofs + len(body)
-            tab += self.pack("H", ofs + len(body))
-            body += c
-        return hdr + bytes(tab) + bytes(body)
+        return PatchData(hdr, cols, self.pack)
 
     # -- maps selection ----------------------------------------------------
 
@@ -552,22 +608,26 @@ class Converter:
             for y in range(th):
                 v = small.pix[y % small.h][x]
                 raw.append(0 if v is None else v)
-        while len(raw) % 2:
-            raw.append(0)
+        # th divides SECTOR, so no raw column crosses a sector border.
+        # The engine finds the post table at th * small.w (r_data.c); its
+        # entries count from the table.
         if masked:
             cols = [encode_posts(small, x) for x in range(small.w)]
-            tabofs = 4 + len(raw)
+            tabofs = len(raw)
             ofs = tabofs + 2 * small.w
             tab = bytearray()
             body = bytearray()
             for c in cols:
-                tab += self.pack("H", ofs + len(body))
+                assert len(c) <= SECTOR, name
+                pos = ofs + len(body)
+                if pos // SECTOR != (pos + len(c) - 1) // SECTOR:
+                    body += bytes(SECTOR - pos % SECTOR)
+                if ofs + len(body) - tabofs > 0xffff:
+                    raise SystemExit("texture %s too big" % name)
+                tab += self.pack("H", ofs + len(body) - tabofs)
                 body += c
-            if ofs + len(body) > 0xffff:
-                raise SystemExit("texture %s too big" % name)
-            return self.pack("HH", small.w, tabofs) + bytes(raw) \
-                + bytes(tab) + bytes(body), True
-        return self.pack("HH", small.w, 0) + bytes(raw), False
+            return bytes(raw) + bytes(tab) + bytes(body), True
+        return bytes(raw), False
 
     # -- level conversion --------------------------------------------------
 
@@ -637,12 +697,12 @@ class Converter:
             return sides[sn][5]
 
         # vertexes
-        self.add(name + "VTX", b"".join(
-            P("ii", x << 16, y << 16) for x, y in m["vertexes"]))
+        self.add_records(name + "VTX", [
+            P("ii", x << 16, y << 16) for x, y in m["vertexes"]], 8)
 
         # lines
         vt = m["vertexes"]
-        out = bytearray()
+        out = []
         linesec = []
         for (v1, v2, flags, special, tag, s0, s1) in m["lines"]:
             x1, y1 = vt[v1]
@@ -661,19 +721,21 @@ class Converter:
             fs = side_sector(s0)
             bs = side_sector(s1)
             linesec.append((fs, bs))
-            out += P("ii", dx << 16, dy << 16)
-            out += P("iiii", max(y1, y2) << 16, min(y1, y2) << 16,
-                     min(x1, x2) << 16, max(x1, x2) << 16)
-            out += P("hhhhhhhhhBB", v1, v2, flags, special, tag, s0, s1,
-                     fs, bs, slope, 0)
-        self.add(name + "LIN", out)
+            out.append(
+                P("ii", dx << 16, dy << 16)
+                + P("iiii", max(y1, y2) << 16, min(y1, y2) << 16,
+                    min(x1, x2) << 16, max(x1, x2) << 16)
+                + P("hhhhhhhhhBBHH", v1, v2, flags, special, tag, s0, s1,
+                    fs, bs, slope, 0, len(out), 0))
+        self.add_records(name + "LIN", out, 48)
 
         # sides
-        out = bytearray()
+        out = []
         for (xo, yo, top, bot, mid, sec) in sides:
-            out += P("iihhhh", xo << 16, yo << 16, self.texnum(top, name),
-                     self.texnum(bot, name), self.texnum(mid, name), sec)
-        self.add(name + "SID", out)
+            out.append(P("iihhhh", xo << 16, yo << 16,
+                         self.texnum(top, name), self.texnum(bot, name),
+                         self.texnum(mid, name), sec))
+        self.add_records(name + "SID", out, 16)
 
         # sectors, with their line lists and blockmap boxes
         bm = m["blockmap"]
@@ -684,8 +746,8 @@ class Converter:
                 seclines[fs].append(li)
             if 0 <= bs < nsec and bs != fs:
                 seclines[bs].append(li)
-        out = bytearray()
-        sln = bytearray()
+        out = []
+        sln = []
         first = 0
         for si, (fh, ch, fp, cp, light, special, tag) in \
                 enumerate(m["sectors"]):
@@ -703,17 +765,17 @@ class Converter:
                 bl = max((min(xs) - orgx - 32) >> 7, 0)
             else:
                 bt = bb = br = bl = 0
-            out += P("hhhhhhhhihhhh", fh, ch, self.flatnum(fp),
-                     self.flatnum(cp), light, special, tag,
-                     len(seclines[si]), first, bt, bb, bl, br)
+            out.append(P("hhhhhhhhihhhh", fh, ch, self.flatnum(fp),
+                         self.flatnum(cp), light, special, tag,
+                         len(seclines[si]), first, bt, bb, bl, br))
             for li in seclines[si]:
-                sln += P("H", li)
+                sln.append(P("H", li))
             first += len(seclines[si])
-        self.add(name + "SEC", out)
-        self.add(name + "SLN", sln if sln else P("H", 0))
+        self.add_records(name + "SEC", out, 28)
+        self.add_records(name + "SLN", sln if sln else [P("H", 0)], 2)
 
         # segs
-        out = bytearray()
+        out = []
         for (v1, v2, angle, linedef, side, offset) in m["segs"]:
             l = m["lines"][linedef]
             sd = l[5 + side]
@@ -722,38 +784,39 @@ class Converter:
                 bs = side_sector(l[5 + (side ^ 1)])
             else:
                 bs = -1
-            out += P("hhhhhhiI", v1, v2, sd, linedef, fs, bs, offset << 16,
-                     (angle & 0xffff) << 16)
-        self.add(name + "SEG", out)
+            out.append(P("hhhhhhiI", v1, v2, sd, linedef, fs, bs,
+                         offset << 16, (angle & 0xffff) << 16))
+        self.add_records(name + "SEG", out, 20)
 
         # subsectors: sector comes from the first seg
-        out = bytearray()
+        out = []
         for (numsegs, firstseg) in m["ssectors"]:
             s = m["segs"][firstseg]
             l = m["lines"][s[3]]
             sec = side_sector(l[5 + s[4]])
-            out += P("hHHH", sec, numsegs, firstseg, 0)
-        self.add(name + "SSC", out)
+            out.append(P("hHHH", sec, numsegs, firstseg, 0))
+        self.add_records(name + "SSC", out, 8)
 
         # nodes
-        out = bytearray()
+        out = []
         for nd in m["nodes"]:
-            out += P("iiii", nd[0] << 16, nd[1] << 16, nd[2] << 16,
-                     nd[3] << 16)
-            out += P("8i", *[v << 16 for v in nd[4:12]])
-            out += P("HH", nd[12], nd[13])
-        self.add(name + "NOD", out)
+            out.append(P("iiii", nd[0] << 16, nd[1] << 16, nd[2] << 16,
+                         nd[3] << 16)
+                       + P("8i", *[v << 16 for v in nd[4:12]])
+                       + P("HH", nd[12], nd[13]))
+        self.add_records(name + "NOD", out, 52)
 
         # things
-        self.add(name + "THG", b"".join(P("hhhhh", *t) for t in m["things"]))
+        self.add_records(name + "THG", [P("hhhhh", *t) for t in m["things"]],
+                         10)
 
         # blockmap and reject
-        self.add(name + "BLK", P("%dh" % len(bm), *bm))
+        self.add(name + "BLK", P("%dh" % len(bm), *bm), True)
         need = (nsec * nsec + 7) // 8
         rej = m["reject"]
         if len(rej) < need:
             rej = rej + bytes(need - len(rej))
-        self.add(name + "REJ", rej[:need])
+        self.add(name + "REJ", rej[:need], True)
 
     def texnum(self, name, mapname=""):
         if name.startswith("-") or name == "":
@@ -885,9 +948,10 @@ class Converter:
         # ---- write named lumps: textures "t0000", flats "f0000",
         #      sprites "s0000".  Lowercase names cannot clash with anything.
         for (i, name, w, h, data, masked) in texlumps:
-            self.add("t%04d" % i, data)
+            self.add("t%04d" % i, data, True)
         for i, (name, raw) in enumerate(flatlumps):
-            self.add("f%04d" % i, raw)
+            # 256, 1024 or 4096 bytes: on a sector border they leave no gap
+            self.add("f%04d" % i, raw, True)
         for i, d in enumerate(sprlumps):
             self.add("s%04d" % i, d)
 
@@ -948,10 +1012,12 @@ class Converter:
                          numtextures, len(flatlumps), len(SPRNAMES), nframes,
                          len(self.maps), self.flatmap["F_SKY1"])
         self.add("~CDINFO", info)
-        self.add("~TEXINFO", texinfo)
-        self.add("~FLTINFO", flatinfo)
-        self.add("~SPRDEFS", sprdefs)
-        self.add("~SPRFRAM", sprframes if sprframes else b"\0\0")
+        # the tables are read in place too (W_REC in the engine)
+        self.add_table("~TEXINFO", texinfo, 16)
+        self.add_table("~FLTINFO", flatinfo, 12)
+        self.add_table("~SPRDEFS", sprdefs, 4)
+        self.add_table("~SPRFRAM", sprframes if sprframes else bytes(18),
+                       18)
 
         self.write()
         return 0
@@ -966,7 +1032,7 @@ class Converter:
         for g in range(64):          # invulnerability
             cm.append(63 - g)
         cm += bytes(64)              # all black
-        self.add("COLORMAP", cm)
+        self.add("COLORMAP", cm, True)   # 64 byte maps: none crosses a sector
 
         for i in range(1, 5):
             d = self.ws.get("DEMO%d" % i)
@@ -1120,27 +1186,85 @@ class Converter:
 
     # -- output ------------------------------------------------------------
 
+    def layout(self, names):
+        """File offsets and final bytes of the lumps.  The directory stays
+        sorted by name, the data need not be in the same order.  Aligned
+        lumps start on a sector border; the gaps they leave are filled with
+        small lumps.  Lumps of up to a sector never cross a sector border,
+        patches are built for the place they get (PatchData)."""
+        pos = {}
+        data = {}
+        aligned = [n for n in names if n in self.aligned]
+        small = sorted((n for n in names if n not in self.aligned),
+                       key=lambda n: (-len(self.out[n]), n))
+        end = 16                       # the header
+
+        def place(n, at):
+            """The bytes of n at offset at, or None if n cannot go there."""
+            p = self.patches.get(n)
+            if p is None:
+                d = self.out[n]
+                if len(d) <= SECTOR and at // SECTOR != (at + len(d) - 1) \
+                        // SECTOR:
+                    return None
+                return d
+            return p.build(at) if p.fits(at) else None
+
+        def put(n, at, d):
+            nonlocal end
+            pos[n] = at
+            data[n] = d
+            end = at + len(d)
+
+        def fill(limit):
+            # largest lumps first, each at a multiple of 4
+            i = 0
+            while i < len(small) and end < limit:
+                n = small[i]
+                at = (end + 3) & ~3
+                d = place(n, at)
+                if d is not None and at + len(d) <= limit:
+                    put(n, at, d)
+                    del small[i]
+                else:
+                    i += 1
+
+        for n in aligned:
+            border = (end + SECTOR - 1) // SECTOR * SECTOR
+            fill(border)
+            put(n, border, self.out[n])
+        while small:
+            n = small.pop(0)
+            at = (end + 3) & ~3
+            d = place(n, at)
+            if d is None:
+                # it fits from the next sector border on
+                at = (at + SECTOR - 1) // SECTOR * SECTOR
+                fill(at)
+                d = place(n, at)
+            put(n, at, d)
+        return pos, data, end
+
     def write(self):
         names = sorted(self.out.keys(), key=lambda n: n.encode("ascii"))
-        body = bytearray()
+        pos, data, end = self.layout(names)
+        # the directory: 16 byte entries at a multiple of 16, so that none
+        # crosses a sector border
+        dirofs = (end + 15) & ~15
+        body = bytearray(dirofs)
         dirent = bytearray()
-        base = 16
         for n in names:
-            d = self.out[n]
-            while (base + len(body)) % 4:
-                body.append(0)
+            d = data[n]
+            body[pos[n]:pos[n] + len(d)] = d
             dirent += n.encode("ascii").ljust(8, b"\0")
-            dirent += self.pack("II", base + len(body), len(d))
-            body += d
-        while (base + len(body)) % 16:
-            body.append(0)
-        hdr = b"CDWD" + self.pack("III", 0x01020304, len(names),
-                                  base + len(body))
+            dirent += self.pack("II", pos[n], len(d))
+        hdr = b"CDWD" + self.pack("III", 0x01020304, len(names), dirofs)
+        body[0:16] = hdr
         with open(self.args.output, "wb") as f:
-            f.write(hdr)
             f.write(body)
             f.write(dirent)
-        total = len(hdr) + len(body) + len(dirent)
+        total = len(body) + len(dirent)
+        waste = dirofs - 16 - sum(len(data[n]) for n in names)
 
         def group(pred):
             return sum(len(self.out[n]) for n in names if pred(n))
@@ -1155,6 +1279,7 @@ class Converter:
         print("  textures %7d bytes" % group(lambda n: n[0] == 't'))
         print("  flats    %7d bytes" % group(lambda n: n[0] == 'f'))
         print("  sprites  %7d bytes" % group(lambda n: n[0] == 's'))
+        print("  padding  %7d bytes (sector alignment)" % waste)
         if total > 2800 * 1024:
             print("WARNING: the fx-9860GIII has about 3 MB of storage; "
                   "use --maps and/or --shift 2 to make the file smaller.")

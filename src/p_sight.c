@@ -137,6 +137,7 @@ boolean P_CrossSubsector (int num)
     int			s1;
     int			s2;
     int			count;
+    int			first;
     const subsector_t*	sub;
     sector_t*		front;
     sector_t*		back;
@@ -155,14 +156,15 @@ boolean P_CrossSubsector (int num)
 		 numsubsectors);
 #endif
 
-    sub = &subsectors[num];
+    sub = SUBSECTOR(num);
     
     // check lines
     count = sub->numlines;
-    seg = &segs[sub->firstline];
+    first = sub->firstline;
 
-    for ( ; count ; seg++, count--)
+    for ( ; count ; first++, count--)
     {
+	seg = SEG(first);
 	line = SG_LINE(seg);
 
 	// allready checked other side?
@@ -265,7 +267,7 @@ boolean P_CrossBSPNode (int bspnum)
 	    return P_CrossSubsector (bspnum&(~NF_SUBSECTOR));
     }
 		
-    bsp = &nodes[bspnum];
+    bsp = NODE(bspnum);
     
     // decide which side the start point is on
     side = P_DivlineSide (strace.x, strace.y, (divline_t *)bsp);
@@ -315,7 +317,7 @@ P_CheckSight
     bitnum = 1 << (pnum&7);
 
     // Check in REJECT table.
-    if (rejectmatrix[bytenum]&bitnum)
+    if (REJECT(bytenum)&bitnum)
     {
 	sightcounts[0]++;
 

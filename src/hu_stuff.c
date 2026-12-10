@@ -161,7 +161,7 @@ void HU_DrawChar (int x, int y, int c)
 	c -= 32;
     if (c < HU_FONTSTART || c > HU_FONTEND)
 	return;
-    V_DrawPatch (x, y, 0, W_CacheLumpNum (fontlump + c - HU_FONTSTART, PU_CACHE));
+    V_DrawPatch (x, y, 0, W_CachePatchNum (fontlump + c - HU_FONTSTART, PU_CACHE));
 }
 
 void HU_DrawTextN (int x, int y, const char* string, int count)

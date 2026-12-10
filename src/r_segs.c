@@ -112,9 +112,9 @@ short*		maskedtexturecol;
 // Fetches the three textures of a side. If one of its switches has
 // been pressed, the switch texture is replaced by its partner.
 //
-static void R_SideTextures (const side_t* side)
+static void R_SideTextures (int num)
 {
-    int		num = side - sides;
+    const side_t*	side = SIDE(num);
 
     sidetop = side->toptexture;
     sidemid = side->midtexture;
@@ -141,7 +141,7 @@ R_RenderMaskedSegRange
     curline = ds->curline;
     frontsector = SG_FRONT(curline);
     backsector = SG_BACK(curline);
-    R_SideTextures (SG_SIDE(curline));
+    R_SideTextures (curline->sidedef);
     texnum = texturetranslation[sidemid];
 	
     lightnum = (frontsector->lightlevel >> LIGHTSEGSHIFT)+extralight;
@@ -207,7 +207,7 @@ R_RenderMaskedSegRange
 		R_DrawMaskedColumn (col);
 	    else
 		R_DrawSolidColumn (R_GetColumn (texnum, maskedtexturecol[dc_x]),
-				   texinfo[texnum].height);
+				   TEXINFO(texnum)->height);
 	    maskedtexturecol[dc_x] = MAXSHORT;
 	}
 	spryscale += rw_scalestep;
@@ -424,7 +424,7 @@ R_StoreWallRange
 
     sidedef = SG_SIDE(curline);
     linedef = SG_LINE(curline);
-    R_SideTextures (sidedef);
+    R_SideTextures (curline->sidedef);
 
     // mark the segment as visible for auto map
     LN_DATA(linedef).mapped = 1;

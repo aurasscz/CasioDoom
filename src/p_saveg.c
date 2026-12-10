@@ -210,7 +210,7 @@ void P_ArchiveWorld (void)
     for (i=0 ; i<MAXBUTTONS ; i++)
     {
 	SV_WriteInt (buttonlist[i].btimer
-		     ? (int)(buttonlist[i].line - lines) : -1);
+		     ? (int)buttonlist[i].line->index : -1);
 	SV_WriteInt (buttonlist[i].btimer);
 	SV_WriteInt (buttonlist[i].restore);
     }
@@ -252,7 +252,7 @@ void P_UnArchiveWorld (void)
 	if (line < 0 || line >= numlines)
 	    buttonlist[i].btimer = 0;
 	else
-	    buttonlist[i].line = &lines[line];
+	    buttonlist[i].line = LINE(line);
     }
 }
 

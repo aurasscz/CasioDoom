@@ -116,7 +116,7 @@ typedef enum
 } slopetype_t;
 
 //
-// ROM: LineDef (44 bytes)
+// ROM: LineDef (48 bytes)
 //
 typedef struct line_s
 {
@@ -139,6 +139,9 @@ typedef struct line_s
     // To aid move clipping.
     unsigned char slopetype;
     unsigned char pad;
+    // CasioDoom: number of the line (lines are found through LINE(i))
+    unsigned short index;
+    unsigned short pad2;
 } line_t;
 
 //
@@ -250,18 +253,15 @@ typedef struct
     unsigned short	columnofs[8];	// only [width] used
 } patch_t;
 
+// (W_Rebase: the column may be past a gap in DOOM.CWD)
 #define PATCH_COLUMN(p,c) \
-    ((const column_t *)((const byte *)(p) + (p)->columnofs[c]))
+    ((const column_t *)W_Rebase ((p), (p)->columnofs[c]))
 
 //
-// Calculator wall texture lump: raw columns (always 128>>gfxshift texels
-// high), optionally followed by a post version for see-through textures.
+// Calculator wall texture lump (see r_data.c): raw columns (always
+// 128>>gfxshift texels high), then for see-through textures (flags bit 0
+// in texinfo_t) a ushort[] table of post list offsets and the post lists.
 //
-typedef struct
-{
-    unsigned short	width;		// reduced columns
-    unsigned short	postofs;	// 0, or offset of ushort[width] table
-} cwtexture_t;
 
 // ROM: texture directory entry
 typedef struct

@@ -33,34 +33,35 @@ void	P_SpawnMapThing (const mapthing_t* mthing, int index);
 // MAP related Lookup tables.
 // Store VERTEXES, LINEDEFS, SIDEDEFS, etc.
 //
+// (the addresses of the sectors of their lumps in DOOM.CWD)
 int			numvertexes;
-const vertex_t*		vertexes;
+const byte* const*	vertexsecs;
 
 int			numsegs;
-const seg_t*		segs;
+const byte* const*	segsecs;
 
 int			numsectors;
 sector_t*		sectors;
-const mapsec_t*		mapsecs;
-const unsigned short*	seclines;
+const byte* const*	mapsecsecs;
+const byte* const*	seclinesecs;
 
 int			numsubsectors;
-const subsector_t*	subsectors;
+const byte* const*	subsectorsecs;
 
 int			numnodes;
-const node_t*		nodes;
+const byte* const*	nodesecs;
 
 int			numlines;
-const line_t*		lines;
+const byte* const*	linesecs;
 linedata_t*		linedata;
 
 int			numsides;
-const side_t*		sides;
+const byte* const*	sidesecs;
 // One bit per side: its switch texture is in the "pressed" state.
 byte*			sideswitched;
 
 int			nummapthings;
-const mapthing_t*	mapthings;
+const byte* const*	mapthingsecs;
 
 // BLOCKMAP
 // Created from axis aligned bounding box
@@ -72,9 +73,7 @@ const mapthing_t*	mapthings;
 // Blockmap size.
 int		bmapwidth;
 int		bmapheight;	// size in mapblocks
-const short*	blockmap;	// int for larger maps
-// offsets in blockmap are from here
-const short*	blockmaplump;		
+const byte* const*	blockmapsecs;	// read with BMAP()
 // origin of block map
 fixed_t		bmaporgx;
 fixed_t		bmaporgy;
@@ -88,13 +87,24 @@ mobj_t**	blocklinks;
 // Without special effect, this could be
 //  used as a PVS lookup as well.
 //
-const byte*	rejectmatrix;
+const byte* const*	rejectsecs;	// read with REJECT()
 
 // Maintain single and multi player starting spots.
 mapthing_t	playerstarts[MAXPLAYERS];
 
 
-static const void* P_MapLump (const char* mapname, const char* suffix, int recsize, int* count)
+// The record sizes are part of the DOOM.CWD format (tools/wad2calc.py).
+typedef char vertex_size[sizeof(vertex_t) == 8 ? 1 : -1];
+typedef char line_size[sizeof(line_t) == 48 ? 1 : -1];
+typedef char side_size[sizeof(side_t) == 16 ? 1 : -1];
+typedef char mapsec_size[sizeof(mapsec_t) == 28 ? 1 : -1];
+typedef char seg_size[sizeof(seg_t) == 20 ? 1 : -1];
+typedef char subsector_size[sizeof(subsector_t) == 8 ? 1 : -1];
+typedef char node_size[sizeof(node_t) == 52 ? 1 : -1];
+typedef char mapthing_size[sizeof(mapthing_t) == 10 ? 1 : -1];
+
+static const byte* const* P_MapLump (const char* mapname, const char* suffix,
+				     int recsize, int* count)
 {
     char	name[12];
     int		lump;
@@ -102,8 +112,8 @@ static const void* P_MapLump (const char* mapname, const char* suffix, int recsi
     sprintf (name, "%s%s", mapname, suffix);
     lump = W_GetNumForName (name);
     if (count)
-	*count = W_LumpLength (lump) / recsize;
-    return W_CacheLumpNum (lump, PU_LEVEL);
+	*count = W_RecordCount (lump, recsize);
+    return W_LumpSectors (lump, PU_LEVEL);
 }
 
 
@@ -119,10 +129,10 @@ static void P_LoadSectors (void)
     sectors = Z_Malloc (numsectors*sizeof(sector_t),PU_LEVEL,0);	
     memset (sectors, 0, numsectors*sizeof(sector_t));
     
-    ms = mapsecs;
     ss = sectors;
-    for (i=0 ; i<numsectors ; i++, ss++, ms++)
+    for (i=0 ; i<numsectors ; i++, ss++)
     {
+	ms = MAPSEC(i);
 	ss->floorheight = ms->floorheight<<FRACBITS;
 	ss->ceilingheight = ms->ceilingheight<<FRACBITS;
 	ss->floorpic = ms->floorpic;
@@ -143,9 +153,9 @@ static void P_LoadThings (void)
     const mapthing_t*	mt;
     boolean		spawn;
 
-    mt = mapthings;
-    for (i=0 ; i<nummapthings ; i++, mt++)
+    for (i=0 ; i<nummapthings ; i++)
     {
+	mt = MAPTHING(i);
 	spawn = true;
 
 	// Do not spawn cool, new monsters if !commercial
@@ -185,7 +195,7 @@ static void P_LoadLineData (void)
     linedata = Z_Malloc (numlines*sizeof(linedata_t),PU_LEVEL,0);	
     memset (linedata, 0, numlines*sizeof(linedata_t));
     for (i=0 ; i<numlines ; i++)
-	linedata[i].special = lines[i].special0;
+	linedata[i].special = LINE(i)->special0;
 
     i = (numsides + 7) / 8;
     sideswitched = Z_Malloc (i,PU_LEVEL,0);
@@ -200,13 +210,12 @@ static void P_LoadBlockMap (const char* mapname)
 {
     int		count;
 	
-    blockmaplump = P_MapLump (mapname, "BLK", 2, NULL);
-    blockmap = blockmaplump+4;
+    blockmapsecs = P_MapLump (mapname, "BLK", 2, NULL);
 		
-    bmaporgx = blockmaplump[0]<<FRACBITS;
-    bmaporgy = blockmaplump[1]<<FRACBITS;
-    bmapwidth = blockmaplump[2];
-    bmapheight = blockmaplump[3];
+    bmaporgx = BMAP(0)<<FRACBITS;
+    bmaporgy = BMAP(1)<<FRACBITS;
+    bmapwidth = BMAP(2);
+    bmapheight = BMAP(3);
 	
     // clear out mobj chains (hashed, see BLOCKHASH in p_local.h)
     count = sizeof(*blocklinks) * BLOCKHASH;
@@ -279,16 +288,16 @@ P_SetupLevel
     leveltime = 0;
 	
     // note: most of this is ordered so that the RAM side comes first
-    vertexes = P_MapLump (lumpname, "VTX", sizeof(vertex_t), &numvertexes);
-    mapsecs = P_MapLump (lumpname, "SEC", sizeof(mapsec_t), &numsectors);
-    seclines = P_MapLump (lumpname, "SLN", 2, NULL);
-    sides = P_MapLump (lumpname, "SID", sizeof(side_t), &numsides);
-    lines = P_MapLump (lumpname, "LIN", sizeof(line_t), &numlines);
-    subsectors = P_MapLump (lumpname, "SSC", sizeof(subsector_t), &numsubsectors);
-    nodes = P_MapLump (lumpname, "NOD", sizeof(node_t), &numnodes);
-    segs = P_MapLump (lumpname, "SEG", sizeof(seg_t), &numsegs);
-    rejectmatrix = P_MapLump (lumpname, "REJ", 1, NULL);
-    mapthings = P_MapLump (lumpname, "THG", sizeof(mapthing_t), &nummapthings);
+    vertexsecs = P_MapLump (lumpname, "VTX", sizeof(vertex_t), &numvertexes);
+    mapsecsecs = P_MapLump (lumpname, "SEC", sizeof(mapsec_t), &numsectors);
+    seclinesecs = P_MapLump (lumpname, "SLN", 2, NULL);
+    sidesecs = P_MapLump (lumpname, "SID", sizeof(side_t), &numsides);
+    linesecs = P_MapLump (lumpname, "LIN", sizeof(line_t), &numlines);
+    subsectorsecs = P_MapLump (lumpname, "SSC", sizeof(subsector_t), &numsubsectors);
+    nodesecs = P_MapLump (lumpname, "NOD", sizeof(node_t), &numnodes);
+    segsecs = P_MapLump (lumpname, "SEG", sizeof(seg_t), &numsegs);
+    rejectsecs = P_MapLump (lumpname, "REJ", 1, NULL);
+    mapthingsecs = P_MapLump (lumpname, "THG", sizeof(mapthing_t), &nummapthings);
 
     P_LoadBlockMap (lumpname);
     P_LoadSectors ();

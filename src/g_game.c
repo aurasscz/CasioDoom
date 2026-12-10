@@ -104,8 +104,11 @@ int             totalkills, totalitems, totalsecret;    // for intermission
  
 boolean         demorecording;		// always false: no recording here
 boolean         demoplayback; 
-static const byte*	demobuffer;
-static const byte*	demo_p;
+// Demos are read from DOOM.CWD a few bytes at a time: a copy of a
+// whole demo (up to 20 KB) would not fit in the heap next to a level.
+static int		demolump;
+static unsigned int	demo_p;		// read position in the lump
+static unsigned int	demoend;
 boolean         singledemo;            	// quit after playing a demo from cmdline 
  
 wbstartstruct_t wminfo;               	// parms for world map / intermission 
@@ -1049,16 +1052,26 @@ G_InitNew
 
 void G_ReadDemoTiccmd (ticcmd_t* cmd) 
 { 
-    if (*demo_p == DEMOMARKER) 
+    byte	b[4];
+
+    if (demo_p + 4 > demoend)
+    {
+	// a demo cut short ends like one with an end marker
+	G_CheckDemoStatus (); 
+	return; 
+    }
+    W_ReadLumpPart (demolump, demo_p, b, 4);
+    if (b[0] == DEMOMARKER) 
     {
 	// end of demo data stream 
 	G_CheckDemoStatus (); 
 	return; 
     } 
-    cmd->forwardmove = ((signed char)*demo_p++); 
-    cmd->sidemove = ((signed char)*demo_p++); 
-    cmd->angleturn = ((unsigned char)*demo_p++)<<8; 
-    cmd->buttons = (unsigned char)*demo_p++; 
+    demo_p += 4;
+    cmd->forwardmove = ((signed char)b[0]); 
+    cmd->sidemove = ((signed char)b[1]); 
+    cmd->angleturn = ((unsigned char)b[2])<<8; 
+    cmd->buttons = (unsigned char)b[3]; 
 } 
 
 
@@ -1079,41 +1092,42 @@ void G_DoPlayDemo (void)
     skill_t skill; 
     int             episode, map; 
     boolean	    multi;
+    byte	    h[13];
 	 
     gameaction = ga_nothing; 
-    if (W_CheckNumForName (defdemoname) < 0)
+    demolump = W_CheckNumForName (defdemoname);
+    if (demolump < 0 || W_LumpLength (demolump) < (int)sizeof(h))
     {
 	D_AdvanceDemo ();
 	return;
     }
-    demobuffer = demo_p = W_CacheLumpName (defdemoname, PU_STATIC); 
-    if ( *demo_p++ != DEMOVERSION)
+    W_ReadLumpPart (demolump, 0, h, sizeof(h));
+    demoend = W_LumpLength (demolump);
+    demo_p = sizeof(h);
+    if (h[0] != DEMOVERSION)
     {
-	W_ReleaseLump (demobuffer);
 	D_AdvanceDemo ();
 	return;
     }
     
-    skill = *demo_p++; 
-    episode = *demo_p++; 
-    map = *demo_p++; 
-    deathmatch = *demo_p++;
-    respawnparm = *demo_p++;
-    fastparm = *demo_p++;
-    nomonsters = *demo_p++;
-    consoleplayer = *demo_p++;
+    skill = h[1]; 
+    episode = h[2]; 
+    map = h[3]; 
+    deathmatch = h[4];
+    respawnparm = h[5];
+    fastparm = h[6];
+    nomonsters = h[7];
+    consoleplayer = h[8];
 	
     // the file always has four "player present" bytes
-    multi = demo_p[1] || demo_p[2] || demo_p[3] || consoleplayer
+    multi = h[10] || h[11] || h[12] || consoleplayer
 	|| deathmatch;
-    demo_p += 4;
     consoleplayer = 0;
     deathmatch = false;
     if (multi || !P_MapExists (episode, map))
     {
 	// multiplayer demos cannot be shown
 	respawnparm = fastparm = nomonsters = false;
-	W_ReleaseLump (demobuffer);
 	D_AdvanceDemo ();
 	return;
     }
@@ -1142,7 +1156,6 @@ boolean G_CheckDemoStatus (void)
 	if (singledemo) 
 	    I_Quit (); 
 			 
-	W_ReleaseLump (demobuffer);
 	demoplayback = false; 
 	netgame = false;
 	deathmatch = false;

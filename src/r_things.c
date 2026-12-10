@@ -88,8 +88,8 @@ clip_t*		screenheightarray;
 
 // variables used to look up
 //  and range check thing_t sprites patches
-const spritedef_t*	sprites;
-const spriteframe_t*	spriteframes;
+const byte* const*	spritesecs;
+const byte* const*	spriteframesecs;
 int			numsprites;
 
 
@@ -232,7 +232,7 @@ R_DrawVisSprite
     const patch_t*	patch;
 	
 	
-    patch = W_CacheLumpNum (vis->patch, PU_CACHE);
+    patch = W_CachePatchNum (vis->patch, PU_CACHE);
 
     dc_colormap = vis->colormap;
     
@@ -324,10 +324,10 @@ void R_ProjectSprite (mobj_t* thing)
 	return;
     
     // decide which patch to use for sprite relative to player
-    sprdef = &sprites[thing->sprite];
+    sprdef = SPRITEDEF(thing->sprite);
     if ( (thing->frame&FF_FRAMEMASK) >= sprdef->numframes )
 	return;
-    sprframe = &spriteframes[sprdef->firstframe + (thing->frame & FF_FRAMEMASK)];
+    sprframe = SPRITEFRAME(sprdef->firstframe + (thing->frame & FF_FRAMEMASK));
 
     if (sprframe->rotate)
     {
@@ -345,7 +345,7 @@ void R_ProjectSprite (mobj_t* thing)
     }
     if (lump == 0xffff)
 	return;
-    patch = W_CacheLumpNum (lump, PU_CACHE);
+    patch = W_CachePatchNum (lump, PU_CACHE);
     
     // calculate edges of the shape
     tx -= patch->leftoffset << FRACBITS;	
@@ -404,7 +404,7 @@ void R_ProjectSprite (mobj_t* thing)
     else if (thing->frame & FF_FULLBRIGHT)
     {
 	// full bright
-	vis->colormap = colormaps;
+	vis->colormap = COLORMAP(0);
     }
     
     else
@@ -472,16 +472,16 @@ void R_DrawPSprite (pspdef_t* psp)
     vissprite_t		avis;
     
     // decide which patch to use
-    sprdef = &sprites[psp->state->sprite];
+    sprdef = SPRITEDEF(psp->state->sprite);
     if ( (psp->state->frame & FF_FRAMEMASK)  >= sprdef->numframes)
 	return;
-    sprframe = &spriteframes[sprdef->firstframe + (psp->state->frame & FF_FRAMEMASK)];
+    sprframe = SPRITEFRAME(sprdef->firstframe + (psp->state->frame & FF_FRAMEMASK));
 
     lump = sprframe->lump[0];
     flip = sprframe->flip & 1;
     if (lump == 0xffff)
 	return;
-    patch = W_CacheLumpNum (lump, PU_CACHE);
+    patch = W_CachePatchNum (lump, PU_CACHE);
     
     // calculate edges of the shape
     tx = psp->sx-160*FRACUNIT;
@@ -541,7 +541,7 @@ void R_DrawPSprite (pspdef_t* psp)
     else if (psp->state->frame & FF_FULLBRIGHT)
     {
 	// full bright
-	vis->colormap = colormaps;
+	vis->colormap = COLORMAP(0);
     }
     else
     {

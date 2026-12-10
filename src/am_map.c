@@ -367,15 +367,15 @@ void AM_findMinMaxBoundaries(void)
   
     for (i=0;i<numvertexes;i++)
     {
-	if (vertexes[i].x < min_x)
-	    min_x = vertexes[i].x;
-	else if (vertexes[i].x > max_x)
-	    max_x = vertexes[i].x;
+	if (VERTEX(i)->x < min_x)
+	    min_x = VERTEX(i)->x;
+	else if (VERTEX(i)->x > max_x)
+	    max_x = VERTEX(i)->x;
     
-	if (vertexes[i].y < min_y)
-	    min_y = vertexes[i].y;
-	else if (vertexes[i].y > max_y)
-	    max_y = vertexes[i].y;
+	if (VERTEX(i)->y < min_y)
+	    min_y = VERTEX(i)->y;
+	else if (VERTEX(i)->y > max_y)
+	    max_y = VERTEX(i)->y;
     }
   
     max_w = max_x - min_x;
@@ -1073,39 +1073,41 @@ void AM_drawGrid(int color)
 void AM_drawWalls(void)
 {
     int i;
+    const line_t* ld;
     static mline_t l;
 
     for (i=0;i<numlines;i++)
     {
-	l.a.x = LN_V1(&lines[i])->x;
-	l.a.y = LN_V1(&lines[i])->y;
-	l.b.x = LN_V2(&lines[i])->x;
-	l.b.y = LN_V2(&lines[i])->y;
+	ld = LINE(i);
+	l.a.x = LN_V1(ld)->x;
+	l.a.y = LN_V1(ld)->y;
+	l.b.x = LN_V2(ld)->x;
+	l.b.y = LN_V2(ld)->y;
 	if (cheating || linedata[i].mapped)
 	{
-	    if ((lines[i].flags & LINE_NEVERSEE) && !cheating)
+	    if ((ld->flags & LINE_NEVERSEE) && !cheating)
 		continue;
-	    if (!LN_BACK(&lines[i]))
+	    if (!LN_BACK(ld))
 	    {
 		AM_drawMline(&l, WALLCOLORS);
 	    }
 	    else
 	    {
-		if (LN_SPECIAL(&lines[i]) == 39)
+		if (LN_SPECIAL(ld) == 39)
 		{ // teleporters
 		    AM_drawMline(&l, WALLCOLORS+0/2);
 		}
-		else if (lines[i].flags & ML_SECRET) // secret door
+		else if (ld->flags & ML_SECRET) // secret door
 		{
 		    if (cheating) AM_drawMline(&l, SECRETWALLCOLORS );
 		    else AM_drawMline(&l, WALLCOLORS);
 		}
-		else if (LN_BACK(&lines[i])->floorheight
-			   != LN_FRONT(&lines[i])->floorheight) {
+		else if (LN_BACK(ld)->floorheight
+			   != LN_FRONT(ld)->floorheight) {
 		    AM_drawMline(&l, FDWALLCOLORS ); // floor level change
 		}
-		else if (LN_BACK(&lines[i])->ceilingheight
-			   != LN_FRONT(&lines[i])->ceilingheight) {
+		else if (LN_BACK(ld)->ceilingheight
+			   != LN_FRONT(ld)->ceilingheight) {
 		    AM_drawMline(&l, CDWALLCOLORS); // ceiling level change
 		}
 		else if (cheating) {
@@ -1115,7 +1117,7 @@ void AM_drawWalls(void)
 	}
 	else if (plr->powers[pw_allmap])
 	{
-	    if (!(lines[i].flags & LINE_NEVERSEE)) AM_drawMline(&l, TSWALLCOLORS);
+	    if (!(ld->flags & LINE_NEVERSEE)) AM_drawMline(&l, TSWALLCOLORS);
 	}
     }
 }
@@ -1273,7 +1275,7 @@ void AM_drawMarks(void)
 	    fx = CXMTOF(markpoints[i].x);
 	    fy = CYMTOF(markpoints[i].y);
 	    if (fx >= f_x && fx <= f_w - w && fy >= f_y && fy <= f_h - h)
-		V_DrawPatch(fx, fy, FB, W_CacheLumpNum (marknums + i, PU_CACHE));
+		V_DrawPatch(fx, fy, FB, W_CachePatchNum (marknums + i, PU_CACHE));
 	}
     }
 

@@ -492,7 +492,7 @@ static void ST_DrawNum (int x, int num, boolean percent)
 
     if (percent)
 	V_DrawPatch (x + 3*ST_BIGW, ST_NUMY, 0,
-		     W_CacheLumpNum (lu_tallpercent, PU_CACHE));
+		     W_CachePatchNum (lu_tallpercent, PU_CACHE));
     if (neg)
 	num = -num;
     if (num > 999)
@@ -500,12 +500,12 @@ static void ST_DrawNum (int x, int num, boolean percent)
     do
     {
 	V_DrawPatch (pos, ST_NUMY, 0,
-		     W_CacheLumpNum (lu_tallnum + num % 10, PU_CACHE));
+		     W_CachePatchNum (lu_tallnum + num % 10, PU_CACHE));
 	pos -= ST_BIGW;
 	num /= 10;
     } while (num && pos >= x);
     if (neg && pos >= x)
-	V_DrawPatch (pos, ST_NUMY, 0, W_CacheLumpNum (lu_tallminus, PU_CACHE));
+	V_DrawPatch (pos, ST_NUMY, 0, W_CachePatchNum (lu_tallminus, PU_CACHE));
 }
 
 void ST_drawWidgets(void)
@@ -513,7 +513,7 @@ void ST_drawWidgets(void)
     int		i;
     int		ammo;
 
-    V_DrawPatch (0, ST_Y, 0, W_CacheLumpNum (lu_bar, PU_CACHE));
+    V_DrawPatch (0, ST_Y, 0, W_CachePatchNum (lu_bar, PU_CACHE));
 
     // ready weapon ammo
     ammo = weaponinfo[plyr->readyweapon].ammo;
@@ -526,23 +526,23 @@ void ST_drawWidgets(void)
     // weapons owned: 2 3 4 5 6 7
     for (i=0 ; i<6 ; i++)
 	V_DrawPatch (ST_ARMSX + 4*i, ST_Y+3, 0,
-		     W_CacheLumpNum ((plyr->weaponowned[i+1] ? lu_shortnum
+		     W_CachePatchNum ((plyr->weaponowned[i+1] ? lu_shortnum
 				      : lu_graynum) + i + 2, PU_CACHE));
 
     // face
     if (faces[st_faceindex] >= 0)
 	V_DrawPatch (ST_FACEX, ST_Y+1, 0,
-		     W_CacheLumpNum (faces[st_faceindex], PU_CACHE));
+		     W_CachePatchNum (faces[st_faceindex], PU_CACHE));
 
     // keys: blue, yellow, red from top to bottom; skulls look different
     for (i=0 ; i<3 ; i++)
     {
 	if (plyr->cards[i+3])
 	    V_DrawPatch (ST_KEYX, ST_Y+2+3*i, 0,
-			 W_CacheLumpNum (lu_keys + i + 3, PU_CACHE));
+			 W_CachePatchNum (lu_keys + i + 3, PU_CACHE));
 	else if (plyr->cards[i])
 	    V_DrawPatch (ST_KEYX, ST_Y+2+3*i, 0,
-			 W_CacheLumpNum (lu_keys + i, PU_CACHE));
+			 W_CachePatchNum (lu_keys + i, PU_CACHE));
     }
 }
 

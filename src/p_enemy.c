@@ -131,10 +131,10 @@ P_RecursiveSound
 	if (openrange <= 0)
 	    continue;	// closed door
 	
-	if ( SD_SECTOR(&sides[check->sidenum[0]]) == sec)
-	    other = SD_SECTOR(&sides[check->sidenum[1]]);
+	if ( SD_SECTOR(SIDE(check->sidenum[0])) == sec)
+	    other = SD_SECTOR(SIDE(check->sidenum[1]));
 	else
-	    other = SD_SECTOR(&sides[check->sidenum[0]]);
+	    other = SD_SECTOR(SIDE(check->sidenum[0]));
 	
 	if (check->flags & ML_SOUNDBLOCK)
 	{

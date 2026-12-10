@@ -475,7 +475,7 @@ P_BlockLinesIterator
   boolean(*func)(const line_t*) )
 {
     int			offset;
-    const short*	list;
+    int			l;
     const line_t*		ld;
 	
     if (x<0
@@ -486,13 +486,13 @@ P_BlockLinesIterator
 	return true;
     }
     
-    offset = y*bmapwidth+x;
-	
-    offset = *(blockmap+offset);
+    // the offsets in the blockmap lump count from its start, past the
+    // four header shorts
+    offset = BMAP(4+y*bmapwidth+x);
 
-    for ( list = blockmaplump+offset ; *list != -1 ; list++)
+    for ( ; (l = BMAP(offset)) != -1 ; offset++)
     {
-	ld = &lines[*list];
+	ld = LINE(l);
 
 	if (LN_DATA(ld).validcount == validcount)
 	    continue; 	// line has already been checked

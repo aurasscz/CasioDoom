@@ -203,7 +203,7 @@ getSide
   int		line,
   int		side )
 {
-    return &sides[ SEC_LINE(&sectors[currentSector],line)->sidenum[side] ];
+    return SIDE( SEC_LINE(&sectors[currentSector],line)->sidenum[side] );
 }
 
 
@@ -219,7 +219,7 @@ getSector
   int		line,
   int		side )
 {
-    return SD_SECTOR(&sides[ SEC_LINE(&sectors[currentSector],line)->sidenum[side] ]);
+    return SD_SECTOR(SIDE( SEC_LINE(&sectors[currentSector],line)->sidenum[side] ));
 }
 
 
@@ -492,7 +492,7 @@ P_CrossSpecialLine
     const line_t*	line;
     int		ok;
 
-    line = &lines[linenum];
+    line = LINE(linenum);
     
     //	Triggers that other things can activate
     if (!thing->player)

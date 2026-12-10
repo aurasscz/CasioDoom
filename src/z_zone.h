@@ -49,6 +49,7 @@ void    Z_Free (void *ptr);
 void    Z_FreeTags (int lowtag, int hightag);
 void    Z_CheckHeap (void);
 void    Z_ChangeTag2 (void *ptr, int tag);
+int     Z_Tag (const void* ptr);
 int     Z_FreeMemory (void);
 int     Z_LargestFree (void);
 int     Z_TotalMemory (void);

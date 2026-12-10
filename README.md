@@ -12,7 +12,14 @@ calculator, as an add-in: 128×64 pixels, 1 bit per pixel, no sound.
 > GCC 14). The first test on a real fx-9860GIII stopped at start-up with
 > *Out of memory*: an add-in gets only ≈ 37 KB of heap there, far less than
 > expected, so the memory layout was reworked (see
-> [Memory](#memory)). That version has not run on hardware yet.
+> [Memory](#memory)). The second test got further (PRAM0 worked) and
+> stopped with *Out of memory (21384 bytes needed, 24272 free)*: the
+> storage memory had split `DOOM.CWD` into pieces and the add-in copied
+> level data that crossed a gap to the heap. Since `DOOM.CWD` version 4
+> nothing big is copied any more (see
+> [Fragmented storage](#fragmented-storage)); **convert your WAD again**
+> with the current `tools/wad2calc.py`. That version has not run on
+> hardware yet.
 
 ## Why
 
@@ -113,6 +120,33 @@ are constants in ROM, and things that never move use only part of `mobj_t`.
 When memory still runs low the game leaves out pure scenery (lamps,
 corpses) while loading a level.
 
+### Fragmented storage
+
+The storage memory keeps a file in 512-byte sectors that need not lie one
+after another in flash, and *Optimization* does not always make
+`DOOM.CWD` contiguous. Until version 3 of the file format, every lump that
+crossed a gap between two pieces was copied to the heap, and a single map
+lump can be up to 60 KB (E1M6), much more than the whole heap. Version 4
+avoids every copy that matters:
+
+- Gaps can only fall on multiples of 512 bytes of the file. The converter
+  puts level data, the texture/flat/sprite tables, the light tables and
+  wall textures on such a border, and pads them so that no record
+  (line, seg, node…), texture column or post list crosses one. The engine
+  reads them through a table of sector addresses (`W_LumpSectors`,
+  `W_REC` in `w_wad.h`); the tables of a level go to PRAM0.
+- Pictures (sprites, status bar, menus, full-screen pages) are laid out so
+  that the header with the column table and each column lie in one
+  sector; columns past a gap are found with `W_Rebase`.
+- Demos are read a few bytes at a time instead of copied (DEMO1 is 20 KB).
+- Only a flat (1 KB) that crosses a gap is still copied, and only while it
+  is drawn.
+
+The padding costs about 4 % of the file size. The PC build simulates a
+scattered file with `-frag N [-fragseed S]`; all levels and demos run the
+same in it as with a contiguous file, up to the 64 pieces the add-in
+accepts (and far beyond).
+
 **Converter.** It drops sound and music, converts the palette to 64 grey
 levels, composes and shrinks wall textures, sprites and flats, and replaces
 the font, status bar and menu art with versions made for 128×64.
@@ -131,7 +165,7 @@ the logic is intact.
 1. **Convert a WAD** (Python 3, no extra packages):
 
    ```sh
-   python3 tools/wad2calc.py doom1.wad                    # shareware -> DOOM.CWD (1.9 MB)
+   python3 tools/wad2calc.py doom1.wad                    # shareware -> DOOM.CWD (2.0 MB)
    python3 tools/wad2calc.py doom.wad  --maps E1M1-E1M9   # one episode only
    python3 tools/wad2calc.py doom2.wad --maps MAP01-MAP06 --shift 2
    ```
@@ -150,13 +184,16 @@ the logic is intact.
    publishes the `.g1a` as an artifact (*Actions → build → Artifacts*).
 
 3. **Install.** On the calculator run *MEMORY → Storage Memory →
-   Optimization* first (important: `DOOM.CWD` should lie contiguously in
-   flash), then copy `DOOM.CWD` and `CasioDoom.g1a` to the root of the
-   storage memory over USB and start the **DOOM** add-in.
+   Optimization* first (recommended: the add-in accepts `DOOM.CWD` in at
+   most 64 pieces), then copy `DOOM.CWD` and `CasioDoom.g1a` to the root
+   of the storage memory over USB and start the **DOOM** add-in. A
+   `DOOM.CWD` made by an older converter is refused with a message: convert
+   the WAD again.
 
 Saved games (`DOOMSAV0.DSG`…`DOOMSAV5.DSG`) and settings (`DOOM.CFG`) are
 written to the storage memory. Saved games from an older build of the
-add-in are not accepted by a newer one when the layout of `mobj_t` changed.
+add-in are not accepted by a newer one when the layout of `mobj_t` or the
+`DOOM.CWD` version changed.
 
 ## Controls
 
@@ -195,7 +232,8 @@ src/host/doomhost -wad test.cwd -playdemo DEMO1 -frames 3000   # sync test
 Other options: `-heap N` (default 37552, the heap a real fx-9860GIII
 gives; 1.5 times that in a 64-bit build, whose structures are bigger),
 `-pram N` (PRAM0 size, default 160 KB; `-pram 0` = no PRAM0), `-frag N`
-(simulate a fragmented file), `-skill 1-5`, `-exitlevel T`, `-finale T`.
+(simulate a file split into N pieces of equal size; with `-fragseed S`
+at random sector borders), `-skill 1-5`, `-exitlevel T`, `-finale T`.
 On exit it prints how much heap and PRAM0 the level used.
 `make -C src/host clean all CC="gcc -m32"` builds it with the
 calculator's structure sizes.
