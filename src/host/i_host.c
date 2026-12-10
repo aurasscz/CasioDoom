@@ -87,7 +87,7 @@ void I_ZoneAreas (void)
 
 const wadfrag_t* I_MapWad (int* count)
 {
-    static wadfrag_t	frags[64];
+    wadfrag_t*		frags;
     const char*		name = "DOOM.CWD";
     int			p = M_CheckParm ("-wad");
     int			nfrag = 1;
@@ -95,7 +95,7 @@ const wadfrag_t* I_MapWad (int* count)
     long		size;
     int			i, j;
     unsigned		ofs, len, piece;
-    unsigned		cut[64];
+    unsigned*		cut;
     unsigned		seed = 0;
     unsigned		nsec;
 
@@ -104,7 +104,7 @@ const wadfrag_t* I_MapWad (int* count)
     p = M_CheckParm ("-frag");
     if (p && p < myargc-1)
 	nfrag = atoi (myargv[p+1]);
-    if (nfrag < 1 || nfrag > 64)
+    if (nfrag < 1)
 	nfrag = 1;
     p = M_CheckParm ("-fragseed");
     if (p && p < myargc-1)
@@ -121,41 +121,65 @@ const wadfrag_t* I_MapWad (int* count)
     // its own allocation, to mimic a fragmented flash file system
     // (-fragseed: at random sector borders, so pieces of one sector
     // happen too)
-    piece = ((size / nfrag) + 511) & ~511u;
     nsec = (size + 511) / 512;
+    if ((unsigned)nfrag > nsec)
+	nfrag = nsec;		// at most one piece per sector, as on the calculator
+    piece = ((size / nfrag) + 511) & ~511u;
+    frags = malloc (nfrag * sizeof(*frags));
+    cut = malloc (nfrag * sizeof(*cut));
     for (i=0 ; i<nfrag ; i++)
 	cut[i] = i * piece;
-    if (seed && nfrag > 1 && (unsigned)nfrag <= nsec)
+    if (seed && nfrag > 1)
     {
+	char*	taken = calloc (nsec, 1);
+
 	for (i=1 ; i<nfrag ; i++)
 	{
 	    do
 	    {
 		seed = seed * 1103515245 + 12345;
-		cut[i] = ((seed >> 8) % (nsec - 1) + 1) * 512;
-		for (j=1 ; j<i && cut[j] != cut[i] ; j++)
-		    ;
-	    } while (j < i);
+		j = (seed >> 8) % (nsec - 1) + 1;
+	    } while (taken[j]);
+	    taken[j] = 1;
 	}
-	for (i=1 ; i<nfrag ; i++)
-	    for (j=i ; j>1 && cut[j-1] > cut[j] ; j--)
-	    {
-		ofs = cut[j]; cut[j] = cut[j-1]; cut[j-1] = ofs;
-	    }
+	for (i=1, j=1 ; (unsigned)j<nsec ; j++)
+	    if (taken[j])
+		cut[i++] = j * 512;
+	free (taken);
     }
-    ofs = 0;
-    for (i=0 ; ofs < (unsigned)size ; i++)
+
+    // All pieces in one pool, 512 poisoned bytes apart, and with
+    // -fragseed in a shuffled order, as the flash chip may hold them.
     {
-	byte*	mem;
-	len = i+1 < nfrag && cut[i+1] < (unsigned)size
-	    ? cut[i+1] - ofs : size - ofs;
-	mem = malloc (len);
-	if (fread (mem, 1, len, f) != len)
-	    I_Error ("read error");
-	frags[i].base = mem;
-	frags[i].ofs = ofs;
-	frags[i].len = len;
-	ofs += len;
+	byte*	pool = malloc (size + nfrag * 512u);
+	int*	order = malloc (nfrag * sizeof(*order));
+	byte*	at;
+
+	for (i=0 ; i<nfrag ; i++)
+	    order[i] = i;
+	for (i=nfrag-1 ; seed && i>0 ; i--)
+	{
+	    seed = seed * 1103515245 + 12345;
+	    j = (seed >> 8) % (i + 1);
+	    p = order[i]; order[i] = order[j]; order[j] = p;
+	}
+	memset (pool, 0xa5, size + nfrag * 512u);
+	at = pool;
+	for (i=0 ; i<nfrag ; i++)
+	{
+	    j = order[i];
+	    ofs = cut[j];
+	    len = (j+1 < nfrag ? cut[j+1] : (unsigned)size) - ofs;
+	    fseek (f, ofs, SEEK_SET);
+	    if (fread (at, 1, len, f) != len)
+		I_Error ("read error");
+	    frags[j].base = at;
+	    frags[j].ofs = ofs;
+	    frags[j].len = len;
+	    at += len + 512;
+	}
+	free (order);
+	i = nfrag;
     }
     fclose (f);
     *count = i;

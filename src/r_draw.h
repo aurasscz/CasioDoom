@@ -41,10 +41,14 @@ extern fixed_t		ds_xstep;
 extern fixed_t		ds_ystep;
 
 // start of a flat tile image
-extern const byte*	ds_source;		
+extern const byte*	ds_source;
+// the sectors of a flat that a gap in DOOM.CWD splits (W_FlatSectors)
+extern const byte*	ds_sectors[8];		
 
 // Span blitting for rows, floor/ceiling.
 // No Sepctre effect needed.
 void 	R_DrawSpan (void);
+// The same for a flat split by a gap in DOOM.CWD: from ds_sectors.
+void 	R_DrawSpanSplit (void);
 
 #endif

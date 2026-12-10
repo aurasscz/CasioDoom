@@ -15,6 +15,7 @@
 //-----------------------------------------------------------------------------
 
 #include <gint/gint.h>
+#include <gint/exc.h>
 #include <gint/display.h>
 #include <gint/keyboard.h>
 #include <gint/timer.h>
@@ -38,8 +39,19 @@
 #include "../z_zone.h"
 #include "../m_argv.h"
 
-// gint and DOOM both use KEY_ names; these are DOOM's (doomdef.h)
-// under names that cannot clash.
+// gint and DOOM both use KEY_ names.  doomdef.h #defines some of the
+// ones that gint's <gint/keycodes.h> declares as enum constants, and the
+// macros would win: "case KEY_F1:" would then test DOOM's code 0xbb, not
+// gint's 0x91, and F1-F6 would do nothing.  Let gint's names through:
+#undef KEY_F1
+#undef KEY_F2
+#undef KEY_F3
+#undef KEY_F4
+#undef KEY_F5
+#undef KEY_F6
+#undef KEY_EQUALS
+#undef KEY_MINUS
+// ...and these are DOOM's codes under names that cannot clash.
 enum
 {
     DK_RIGHT = 0xae, DK_LEFT = 0xac, DK_UP = 0xad, DK_DOWN = 0xaf,
@@ -52,7 +64,9 @@ enum
 #define WADNAME		"DOOM.CWD"
 #define SECTOR		512
 #define READCHUNK	4096
-#define MAXFRAGS	64
+// Pieces of DOOM.CWD when there is no PRAM0 for the list.  With PRAM0
+// the file may be scattered sector by sector.
+#define HEAPFRAGS	512
 
 // How much of the system heap is left to the OS (BFile needs some).
 #define OSHEAP_RESERVE	(12*1024)
@@ -123,6 +137,23 @@ static int I_LargestOSBlock (void)
     return lo;
 }
 
+// The blocks of the system heap DOOM took.  They have to be given back
+// before DOOM ends: when the add-in is started again from the main menu
+// the OS heap is still the same, and without them DOOM would not start.
+static void*		osblock[MAXOSBLOCKS];
+
+static void I_FreeOSHeap (void)
+{
+    int		i;
+
+    for (i=0 ; i<MAXOSBLOCKS ; i++)
+	if (osblock[i])
+	{
+	    kfree (osblock[i]);
+	    osblock[i] = NULL;
+	}
+}
+
 //
 // PRAM0
 //
@@ -191,6 +222,8 @@ static void I_PramInit (void)
     Z_AddWordArea ((void *)PRAM0, size);
 }
 
+static void I_RelocateWad (void);
+
 // After the OS ran (main menu): if the calculator was switched off
 // meanwhile, PRAM0 may have lost what it held.
 static void I_PramCheck (void)
@@ -206,6 +239,8 @@ static void I_PramCheck (void)
     if (gamestate == GS_LEVEL)
 	I_Error ("The calculator was\nswitched off while\nDOOM was in the\n"
 		 "background: the level\nis lost. Start DOOM\nagain.");
+    // the list of the pieces of DOOM.CWD was there too
+    I_RelocateWad ();
 }
 
 void I_ZoneAreas (void)
@@ -240,6 +275,7 @@ void I_ZoneAreas (void)
 	block[n] = kmalloc (len[n], "_os");
 	if (!block[n])
 	    break;
+	osblock[n] = block[n];
     }
 
     // Give the OS back a contiguous piece for the file system, from the
@@ -247,11 +283,11 @@ void I_ZoneAreas (void)
     if (n > 0)
     {
 	kfree (block[0]);
-	block[0] = NULL;
+	block[0] = osblock[0] = NULL;
 	if (len[0] > OSHEAP_RESERVE + 4096)
 	{
 	    len[0] -= OSHEAP_RESERVE;
-	    block[0] = kmalloc (len[0], "_os");
+	    block[0] = osblock[0] = kmalloc (len[0], "_os");
 	}
     }
 
@@ -267,11 +303,40 @@ void I_ZoneAreas (void)
 //
 // ERRORS / EXIT
 //
+// When main() ends (DOOM quits, or exit() after an error), gint goes to
+// the main menu instead of returning to the OS (gint_setrestart, see
+// main): an add-in that returned cannot be started again until another
+// application has run.  Selecting DOOM then starts it from scratch.
+//
+static void I_FileCloseNow (void);
+
 static void I_Shutdown (void)
 {
     if (tictimer >= 0)
 	timer_stop (tictimer);
     tictimer = -1;
+}
+
+// atexit: after I_Quit, I_Error and a return from main
+static void I_AtExit (void)
+{
+    I_FileCloseNow ();
+    I_Shutdown ();
+    I_FreeOSHeap ();
+}
+
+// After a crash, gint shows what happened and leaves through abort(),
+// which skips atexit: give the system heap back first.  (No file is
+// closed here: that would need the OS, and things are broken already.)
+extern void (*gint_exc_panic)(uint32_t code);
+static void (*gintpanic)(uint32_t code);
+
+static void __attribute__((noreturn)) I_Panic (uint32_t code)
+{
+    I_FreeOSHeap ();
+    gintpanic (code);
+    for (;;)
+	;
 }
 
 void I_Quit (void)
@@ -282,12 +347,18 @@ void I_Quit (void)
 
 void I_Error (const char *error, ...)
 {
-    static char	msg[160];
-    va_list	argptr;
-    char*	s;
-    char*	e;
-    int		y = 9;
-    int		n;
+    static char		msg[160];
+    static boolean	inerror;
+    va_list		argptr;
+    char*		s;
+    char*		e;
+    int			y = 9;
+    int			n;
+
+    // an error while handling one (when closing the file, say)
+    if (inerror)
+	exit (1);
+    inerror = true;
 
     va_start (argptr,error);
     vsnprintf (msg, sizeof(msg), error, argptr);
@@ -303,13 +374,12 @@ void I_Error (const char *error, ...)
 	dtext_opt (1, y, C_BLACK, C_NONE, DTEXT_LEFT, DTEXT_TOP, s, n);
 	s = (*e == '\n') ? e+1 : e;
     }
-    dtext (1, 57, C_BLACK, "[EXIT] to leave");
+    dtext (1, 57, C_BLACK, "[EXIT]: main menu");
     dupdate ();
 
     clearevents ();
     while (getkey ().key != KEY_EXIT)
 	;
-    I_Shutdown ();
     exit (1);
 }
 
@@ -317,6 +387,8 @@ void I_Error (const char *error, ...)
 //
 // FILES (through the OS: every call needs a "world switch")
 //
+static void I_CheckWad (void);
+
 static uint16_t		fpath[32];
 static int		ffd = -1;
 static boolean		fwriting;
@@ -387,6 +459,9 @@ boolean I_FileOpen (const char* name, boolean write)
     I_MakePath (name);
     fwriting = write;
     ffd = I_OS (GINT_CALL (os_open));
+    // (a failed open for writing may have removed the old file)
+    if (ffd < 0 && write)
+	I_CheckWad ();
     return ffd >= 0;
 }
 
@@ -427,36 +502,64 @@ int I_FileWrite (const void* buf, int len)
     return rc < 0 ? 0 : len;
 }
 
-void I_FileClose (void)
+static void I_FileCloseNow (void)
 {
     if (ffd >= 0)
 	I_OS (GINT_CALL (os_close));
     ffd = -1;
 }
 
+void I_FileClose (void)
+{
+    boolean	wrote = ffd >= 0 && fwriting;
+
+    I_FileCloseNow ();
+    if (wrote)
+	I_CheckWad ();
+}
+
 
 //
 // THE WAD IN FLASH
 //
+// The storage memory keeps a file in 512-byte sectors, which need not lie
+// one after another: every sector of DOOM.CWD is looked for in the flash
+// chip by its contents.  Any number of pieces is fine.
+//
+// The file system may later move the file (when DOOM writes a save or
+// DOOM.CFG and the storage memory reorganises itself), and a sector
+// found may also be an old copy of the file that is erased later.
+// Reading on from there would crash, so the places found are checked
+// after every write (I_CheckWad).
+//
 static const byte*	flashstart;
 static const byte*	flashend;
 
-// Looks for a sector with the given contents.
-static const byte* I_FindSector (const byte* data, int len, const byte* from)
+// The pieces of DOOM.CWD, in PRAM0 if there is one.
+static wadfrag_t*	wadfrags;
+static int		numwadfrags;
+// A sample of what they held when they were found.
+static unsigned int	wadsample;
+
+// Looks for a sector with the given contents, nearest to the hint first.
+static const byte* I_FindSector (const byte* data, int len, const byte* hint)
 {
     const byte*		p;
     unsigned int	key;
-    int			pass;
+    int			d;
+    boolean		ahead;
+    boolean		behind;
 
     memcpy (&key, data, 4);
 
-    // from the hint to the end, then from the start to the hint
-    for (pass = 0 ; pass < 2 ; pass++)
+    for (d = 0, ahead = behind = true ; ahead || behind ; d += SECTOR)
     {
-	const byte*	a = pass ? flashstart : from;
-	const byte*	b = pass ? from : flashend;
-
-	for (p = a ; p + len <= b ; p += SECTOR)
+	p = hint + d;
+	if (ahead && (ahead = p + len <= flashend))
+	    if (*(const unsigned int *)p == key && !memcmp (p, data, len))
+		return p;
+	p = hint - d - SECTOR;
+	if (behind && (behind = p >= flashstart))
 	    if (*(const unsigned int *)p == key && !memcmp (p, data, len))
 		return p;
     }
@@ -477,11 +580,14 @@ static void I_Progress (const char* text, int done, int total)
     dupdate ();
 }
 
-const wadfrag_t* I_MapWad (int* count)
+// Finds where every sector of DOOM.CWD is (a few seconds).
+static wadfrag_t* I_LocateWad (int* count)
 {
+    wadfrag_t*		tmp;
     wadfrag_t*		frags;
     byte*		buf;
     int			nfrags = 0;
+    int			maxfrags;
     int			size;
     int			ofs;
     int			n;
@@ -490,19 +596,20 @@ const wadfrag_t* I_MapWad (int* count)
     const byte*		addr;
     const byte*		expect = NULL;
 
-    // P1 (cached) view of the flash chip
-    flashstart = (const byte *)0x80000000;
-    flashend = flashstart + gint[HWROM];
-    if (gint[HWROM] < (1 << 20) || gint[HWROM] > (64 << 20))
-	flashend = flashstart + (8 << 20);
-
     if (!I_FileOpen (WADNAME, false))
 	I_Error (WADNAME " not found.\nCopy it to the\nstorage memory.");
     size = I_OS (GINT_CALL (os_size));
     if (size < 64)
 	I_Error (WADNAME " is empty.");
 
-    frags = Z_Malloc (MAXFRAGS*sizeof(wadfrag_t), PU_STATIC, 0);
+    // At worst every sector is a piece of its own.  The list is built in
+    // a block that can hold that many and then copied to one that fits.
+    maxfrags = (size + SECTOR - 1) / SECTOR;
+    n = (pramsize ? Z_FreeWordMemory () / 2 : HEAPFRAGS*(int)sizeof(*tmp))
+	/ (int)sizeof(*tmp);
+    if (maxfrags > n)
+	maxfrags = n;
+    tmp = Z_MallocWords (maxfrags * sizeof(*tmp), PU_STATIC, 0);
     buf = Z_Malloc (READCHUNK, PU_STATIC, 0);
 
     for (ofs = 0 ; ofs < size ; ofs += n)
@@ -533,15 +640,16 @@ const wadfrag_t* I_MapWad (int* count)
 			 ofs + pos);
 
 	    if (nfrags && addr == expect)
-		frags[nfrags-1].len += len;
+		tmp[nfrags-1].len += len;
 	    else
 	    {
-		if (nfrags == MAXFRAGS)
-		    I_Error ("Storage memory is too\nfragmented. Optimize\n"
-			     "it and copy " WADNAME "\nagain.");
-		frags[nfrags].base = addr;
-		frags[nfrags].ofs = ofs + pos;
-		frags[nfrags].len = len;
+		if (nfrags == maxfrags)
+		    I_Error (WADNAME " is in more\nthan %d pieces. Run\n"
+			     "Optimization in\nMEMORY, then copy\n"
+			     WADNAME " again.", maxfrags);
+		tmp[nfrags].base = addr;
+		tmp[nfrags].ofs = ofs + pos;
+		tmp[nfrags].len = len;
 		nfrags++;
 	    }
 	    expect = addr + len;
@@ -550,9 +658,70 @@ const wadfrag_t* I_MapWad (int* count)
     I_FileClose ();
     Z_Free (buf);
 
-    I_Progress ("Starting...", 1, 1);
+    frags = Z_MallocWords (nfrags * sizeof(*frags), PU_STATIC, 0);
+    Z_CopyWords (frags, tmp, nfrags * sizeof(*frags));
+    Z_Free (tmp);
     *count = nfrags;
     return frags;
+}
+
+// A few words of every sector, read through the uncached (P2) view of
+// the flash chip: what is there now, not what the cache remembers.
+static unsigned int I_WadSample (void)
+{
+    const volatile unsigned int*	p;
+    unsigned int			h = 2166136261u;
+    unsigned int			sec;
+    unsigned int			len;
+    unsigned int			i;
+    int					f;
+
+    for (f = 0 ; f < numwadfrags ; f++)
+    {
+	p = (const volatile unsigned int *)
+	    ((uintptr_t)wadfrags[f].base | 0x20000000);
+	len = wadfrags[f].len;
+	for (sec = 0 ; sec < len ; sec += SECTOR, p += SECTOR/4)
+	    for (i = 0 ; i < SECTOR/4 && sec + i*4 + 4 <= len ; i += 32)
+		h = (h ^ p[i]) * 16777619u;
+    }
+    return h;
+}
+
+// After a write: is DOOM.CWD still where it was?
+static void I_CheckWad (void)
+{
+    if (!wadfrags || I_WadSample () == wadsample)
+	return;
+    I_Error (WADNAME " moved in\nflash memory. Start\nDOOM again. (Running\n"
+	     "Optimization in\nMEMORY helps.)");
+}
+
+// PRAM0 was lost, with the list of pieces: find them again.  The file
+// did not move, so the list comes out the same.
+static void I_RelocateWad (void)
+{
+    if (!wadfrags || !Z_InWordArea (wadfrags))
+	return;
+    wadfrags = I_LocateWad (&numwadfrags);
+    W_SetFrags (wadfrags, numwadfrags);
+    I_CheckWad ();
+}
+
+const wadfrag_t* I_MapWad (int* count)
+{
+    // P1 (cached) view of the flash chip
+    flashstart = (const byte *)0x80000000;
+    flashend = flashstart + gint[HWROM];
+    if (gint[HWROM] < (1 << 20) || gint[HWROM] > (64 << 20))
+	flashend = flashstart + (8 << 20);
+
+    wadfrags = I_LocateWad (&numwadfrags);
+    wadsample = I_WadSample ();
+
+    I_Progress ("Starting...", 1, 1);
+    *count = numwadfrags;
+    return wadfrags;
 }
 
 
@@ -642,6 +811,7 @@ void I_StartTic (void)
 	    {
 		gint_osmenu ();
 		I_PramCheck ();
+		I_CheckWad ();
 		clearevents ();
 	    }
 	    continue;
@@ -662,6 +832,14 @@ void I_StartTic (void)
 //
 int main (void)
 {
+    // Leave to the main menu, not to the OS, when DOOM ends, so that it
+    // can be started again (see "ERRORS / EXIT").  gint resets every
+    // variable before it runs main() again, so all of this is redone.
+    gint_setrestart (1);
+    atexit (I_AtExit);
+    gintpanic = gint_exc_panic;
+    gint_panic_set (I_Panic);
+
     myargc = 0;
     myargv = NULL;
     D_DoomMain ();

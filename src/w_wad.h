@@ -63,8 +63,13 @@ typedef struct
 extern	int		numlumps;
 extern	const cdinfo_t*	cdinfo;
 
-// frags must be sorted by offset and cover the whole file.
+// frags must be sorted by offset and cover the whole file.  Any number
+// of them is fine.  The list must stay where it is; it may be in PRAM0
+// (its fields are 32-bit words).
 void    W_Init (const wadfrag_t* frags, int numfrags);
+
+// A new list of the same file, after Z_ResetWordAreas took the old one.
+void	W_SetFrags (const wadfrag_t* frags, int numfrags);
 
 int	W_CheckNumForName (const char* name);
 int	W_GetNumForName (const char* name);
@@ -95,6 +100,14 @@ void	W_ReleaseLump (const void* ptr);
 // Addresses of the sectors of a lump that starts on a sector border.
 // A PU_LEVEL table is in PRAM0 when there is one (32-bit loads only).
 const byte* const*	W_LumpSectors (int lump, int tag);
+
+// A flat (at most W_MAXFLATSECS sectors, stored on a sector border):
+// fills [secs] with the address of each of its sectors.  Returns 1 if
+// they follow each other in memory, 2 if a gap in the file splits the
+// flat (R_DrawSpanSplit draws it from there, nothing is copied), and 0
+// for a file from an older converter.
+#define W_MAXFLATSECS	8
+int	W_FlatSectors (int lump, const byte* secs[W_MAXFLATSECS]);
 
 // Number of [recsize] byte records in such a lump.
 int	W_RecordCount (int lump, int recsize);

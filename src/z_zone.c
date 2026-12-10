@@ -111,6 +111,18 @@ void Z_ResetWordAreas (void)
 	    Z_InitArea (zones[i], zonesize[i], 1);
 }
 
+int Z_InWordArea (const void* ptr)
+{
+    int		i;
+
+    for (i=0 ; i<numzones ; i++)
+	if (zonewords[i]
+	    && (unsigned)((const byte *)ptr - (const byte *)zones[i])
+	       < (unsigned)zonesize[i])
+	    return 1;
+    return 0;
+}
+
 void Z_AddArea (void* base, int size)
 {
     Z_NewArea (base, size, 0);

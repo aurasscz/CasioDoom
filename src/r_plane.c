@@ -402,6 +402,7 @@ void R_DrawPlanes (void)
     int			x;
     int			stop;
     int			angle;
+    int			lump;
 				
 #ifdef RANGECHECK
     if (ds_p - drawsegs > MAXDRAWSEGS)
@@ -451,8 +452,22 @@ void R_DrawPlanes (void)
 	}
 	
 	// regular flat
-	ds_source = W_CacheLumpNum(FLATINFO(flattranslation[pl->picnum])->lump,
-				   PU_CACHE);
+	// Flats are read in place.  One that a gap in DOOM.CWD splits is
+	// drawn sector by sector; only a file from an older converter
+	// still needs a copy.
+	lump = FLATINFO(flattranslation[pl->picnum])->lump;
+	spanfunc = R_DrawSpan;
+	switch (W_FlatSectors (lump, ds_sectors))
+	{
+	  case 0:
+	    ds_source = W_CacheLumpNum (lump, PU_CACHE);
+	    break;
+	  case 1:
+	    ds_source = ds_sectors[0];
+	    break;
+	  default:
+	    spanfunc = R_DrawSpanSplit;
+	}
 	
 	planeheight = abs(pl->height-viewz);
 	light = (pl->lightlevel >> LIGHTSEGSHIFT)+extralight;
