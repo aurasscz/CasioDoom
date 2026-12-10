@@ -252,8 +252,10 @@ calculator's structure sizes.
 The port, the converter and this documentation were written by an AI coding
 agent, [Claude Code](https://claude.com/claude-code) by Anthropic, in a
 single session of roughly seven hours, directed by the repository owner. No
-calculator was attached to that session; the two memory problems found
-by the first tests on hardware were fixed in later sessions.
+calculator was attached to that session;
+
+A quick note from the repo owner: the two memory problems found by the first tests on hardware were fixed in later sessions, so the cost is ≈ 60USD just for code in this project.
+also Anthropic doesn't allow Claude to mention the specific model, but if was the F5.2 and later O5.5 (Extra, Ultracode) with the bug fixes:)
 
 Usage of that session as reported by the tool when this file was written:
 
