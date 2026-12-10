@@ -7,7 +7,7 @@ calculator, as an add-in: 128×64 pixels, 1 bit per pixel, no sound.
 
 > **Status: runs on a real fx-9860GIII** (release
 > [v0.1.0](https://github.com/aurasscz/CasioDoom/releases/tag/v0.1.0)),
-> smoothly according to the first tester. The same code also runs in a PC
+> smoothly according to the first tester(Thanks to ja1pr). The same code also runs in a PC
 > test build, which replays the original `DEMO1–3` in sync with the
 > original game. Getting there took two fixes after tests on hardware, both
 > for *Out of memory*:
