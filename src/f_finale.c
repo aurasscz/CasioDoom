@@ -80,7 +80,7 @@ static void F_Page (const char* name)
 {
     V_FillRect (0, 0, SCREENWIDTH, SCREENHEIGHT, V_WHITE);
     if (W_CheckNumForName (name) >= 0)
-	V_DrawPatch (0, 0, 0, W_CacheLumpName (name, PU_CACHE));
+	V_DrawPatch (0, 0, 0, W_CachePatchName (name, PU_CACHE));
 }
 
 //
@@ -508,16 +508,16 @@ void F_CastDrawer (void)
 		 SCREENHEIGHT - HU_CHARH - 1, name);
 			
     // draw the current frame in the middle of the screen
-    sprdef = &sprites[caststate->sprite];
+    sprdef = SPRITEDEF(caststate->sprite);
     if ((caststate->frame & FF_FRAMEMASK) >= sprdef->numframes)
 	return;
-    sprframe = &spriteframes[sprdef->firstframe + (caststate->frame & FF_FRAMEMASK)];
+    sprframe = SPRITEFRAME(sprdef->firstframe + (caststate->frame & FF_FRAMEMASK));
     lump = sprframe->lump[0];
     if (lump == 0xffff)
 	return;
 			
     V_DrawSprite (SCREENWIDTH/2, SCREENHEIGHT - HU_CHARH - 3,
-		  W_CacheLumpNum (lump, PU_CACHE), sprframe->flip & 1);
+		  W_CachePatchNum (lump, PU_CACHE), sprframe->flip & 1);
 }
 
 
@@ -538,9 +538,9 @@ void F_BunnyScroll (void)
 		
     V_FillRect (0, 0, SCREENWIDTH, SCREENHEIGHT, V_WHITE);
     if (W_CheckNumForName ("PFUB2") >= 0)
-	V_DrawPatch (-scrolled, 0, 0, W_CacheLumpName ("PFUB2", PU_CACHE));
+	V_DrawPatch (-scrolled, 0, 0, W_CachePatchName ("PFUB2", PU_CACHE));
     if (W_CheckNumForName ("PFUB1") >= 0)
-	V_DrawPatch (SCREENWIDTH-scrolled, 0, 0, W_CacheLumpName ("PFUB1", PU_CACHE));
+	V_DrawPatch (SCREENWIDTH-scrolled, 0, 0, W_CachePatchName ("PFUB1", PU_CACHE));
 	
     if (finalecount < 1130)
 	return;
@@ -554,7 +554,7 @@ void F_BunnyScroll (void)
 	
     sprintf (name,"END%i",stage);
     if (W_CheckNumForName (name) >= 0)
-	V_DrawPatch ((SCREENWIDTH-42)/2, (SCREENHEIGHT-20)/2,0, W_CacheLumpName (name,PU_CACHE));
+	V_DrawPatch ((SCREENWIDTH-42)/2, (SCREENHEIGHT-20)/2,0, W_CachePatchName (name,PU_CACHE));
 }
 
 

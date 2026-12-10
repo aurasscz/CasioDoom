@@ -240,9 +240,9 @@ P_ChangeSwitchTexture
 
     side = line->sidenum[0];
     pressed = SIDEBIT(side) != 0;
-    texTop = sides[side].toptexture;
-    texMid = sides[side].midtexture;
-    texBot = sides[side].bottomtexture;
+    texTop = SIDE(side)->toptexture;
+    texMid = SIDE(side)->midtexture;
+    texBot = SIDE(side)->bottomtexture;
     if (pressed)
 	P_SwitchedTextures (&texTop, &texMid, &texBot);
 	

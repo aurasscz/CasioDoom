@@ -254,9 +254,12 @@ P_RadiusAttack
 //
 // P_SETUP
 //
-extern const byte*	rejectmatrix;	// for fast sight rejection
-extern const short*	blockmaplump;	// offsets in blockmap are from here
-extern const short*	blockmap;
+// The blockmap and reject lumps, read through BMAP / REJECT (w_wad.h).
+extern const byte* const*	rejectsecs;	// for fast sight rejection
+extern const byte* const*	blockmapsecs;
+#define REJECT(i)	(*W_REC(rejectsecs, byte, i))
+// Blockmap word [i]: 0-3 header, then the offsets of the block lists.
+#define BMAP(i)		(*W_REC(blockmapsecs, short, i))
 extern int		bmapwidth;
 extern int		bmapheight;	// in mapblocks
 extern fixed_t		bmaporgx;
@@ -272,7 +275,8 @@ extern fixed_t		bmaporgy;	// origin of block map
 #define BLOCKLIST(b)	(blocklinks[(b) & (BLOCKHASH-1)])
 extern mobj_t**		blocklinks;
 extern int		nummapthings;
-extern const mapthing_t*	mapthings;	// for thing chains
+extern const byte* const*	mapthingsecs;
+#define MAPTHING(i)	W_REC(mapthingsecs, mapthing_t, i)
 
 
 

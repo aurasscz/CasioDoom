@@ -182,7 +182,7 @@ EV_DoPlat
 	{
 	  case raiseToNearestAndChange:
 	    plat->speed = PLATSPEED/2;
-	    sec->floorpic = SD_SECTOR(&sides[line->sidenum[0]])->floorpic;
+	    sec->floorpic = SD_SECTOR(SIDE(line->sidenum[0]))->floorpic;
 	    plat->high = P_FindNextHighestFloor(sec,sec->floorheight);
 	    plat->wait = 0;
 	    plat->status = up;
@@ -194,7 +194,7 @@ EV_DoPlat
 	    
 	  case raiseAndChange:
 	    plat->speed = PLATSPEED/2;
-	    sec->floorpic = SD_SECTOR(&sides[line->sidenum[0]])->floorpic;
+	    sec->floorpic = SD_SECTOR(SIDE(line->sidenum[0]))->floorpic;
 	    plat->high = sec->floorheight + amount*FRACUNIT;
 	    plat->wait = 0;
 	    plat->status = up;

@@ -408,7 +408,7 @@ EV_VerticalDoor
     }
 	
     // if the sector has an active thinker, use it
-    sec = SD_SECTOR(&sides[line->sidenum[side^1]]);
+    sec = SD_SECTOR(SIDE(line->sidenum[side^1]));
     secnum = sec-sectors;
 
     if (sec->specialdata)

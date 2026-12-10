@@ -84,14 +84,18 @@ extern int		loopcount;
 extern const unsigned char zlighttab[MAXLIGHTZ];
 extern const fixed_t	distscale[SCREENWIDTH];
 
+// Light table n (W_SECTOR / COLORMAPSIZE of them in each sector).
+#define COLORMAP(n) \
+    ((const lighttable_t *)(colormapsecs[(unsigned)(n) / (W_SECTOR/COLORMAPSIZE)] \
+	+ (unsigned)(n) % (W_SECTOR/COLORMAPSIZE) * COLORMAPSIZE))
+
 static inline const lighttable_t* R_ColormapLevel (int level)
 {
-    extern const lighttable_t* colormaps;
     if (level < 0)
 	level = 0;
     if (level >= NUMCOLORMAPS)
 	level = NUMCOLORMAPS-1;
-    return colormaps + level*COLORMAPSIZE;
+    return COLORMAP(level);
 }
 
 // was scalelight[lightnum][index]

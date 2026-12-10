@@ -13,7 +13,7 @@
 //            (default heap: what a real fx-9860GIII gives, CALC_HEAP,
 //             half as much again in a 64 bit build;
 //             -pram 0 simulates a calculator without usable PRAM0)
-//            [-every N] [-keys "T:KEY ..."] [-frag N] [-warp E M] [-skill S]
+//            [-every N] [-keys "T:KEY ..."] [-frag N [-fragseed S]] [-warp E M] [-skill S]
 //
 //  -keys: space separated "tic:key" (press) / "tic:-key" (release) pairs,
 //  key = number or one of up down left right fire use enter esc tab y
@@ -93,8 +93,11 @@ const wadfrag_t* I_MapWad (int* count)
     int			nfrag = 1;
     FILE*		f;
     long		size;
-    int			i;
+    int			i, j;
     unsigned		ofs, len, piece;
+    unsigned		cut[64];
+    unsigned		seed = 0;
+    unsigned		nsec;
 
     if (p && p < myargc-1)
 	name = myargv[p+1];
@@ -103,6 +106,9 @@ const wadfrag_t* I_MapWad (int* count)
 	nfrag = atoi (myargv[p+1]);
     if (nfrag < 1 || nfrag > 64)
 	nfrag = 1;
+    p = M_CheckParm ("-fragseed");
+    if (p && p < myargc-1)
+	seed = atoi (myargv[p+1]);
 
     f = fopen (name, "rb");
     if (!f)
@@ -113,12 +119,36 @@ const wadfrag_t* I_MapWad (int* count)
 
     // split into pieces whose sizes are multiples of 512 bytes, each in
     // its own allocation, to mimic a fragmented flash file system
+    // (-fragseed: at random sector borders, so pieces of one sector
+    // happen too)
     piece = ((size / nfrag) + 511) & ~511u;
+    nsec = (size + 511) / 512;
+    for (i=0 ; i<nfrag ; i++)
+	cut[i] = i * piece;
+    if (seed && nfrag > 1 && (unsigned)nfrag <= nsec)
+    {
+	for (i=1 ; i<nfrag ; i++)
+	{
+	    do
+	    {
+		seed = seed * 1103515245 + 12345;
+		cut[i] = ((seed >> 8) % (nsec - 1) + 1) * 512;
+		for (j=1 ; j<i && cut[j] != cut[i] ; j++)
+		    ;
+	    } while (j < i);
+	}
+	for (i=1 ; i<nfrag ; i++)
+	    for (j=i ; j>1 && cut[j-1] > cut[j] ; j--)
+	    {
+		ofs = cut[j]; cut[j] = cut[j-1]; cut[j-1] = ofs;
+	    }
+    }
     ofs = 0;
     for (i=0 ; ofs < (unsigned)size ; i++)
     {
 	byte*	mem;
-	len = size - ofs < piece ? size - ofs : piece;
+	len = i+1 < nfrag && cut[i+1] < (unsigned)size
+	    ? cut[i+1] - ofs : size - ofs;
 	mem = malloc (len);
 	if (fread (mem, 1, len, f) != len)
 	    I_Error ("read error");

@@ -506,7 +506,7 @@ P_TryMove
 	    if (side != oldside)
 	    {
 		if (LN_SPECIAL(ld))
-		    P_CrossSpecialLine (ld-lines, oldside, thing);
+		    P_CrossSpecialLine (ld->index, oldside, thing);
 	    }
 	}
     }

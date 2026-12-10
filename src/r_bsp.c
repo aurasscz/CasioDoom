@@ -505,7 +505,7 @@ boolean R_CheckBBox (const fixed_t*	bspcoord)
 void R_Subsector (int num)
 {
     int			count;
-    const seg_t*	line;
+    int			first;
     const subsector_t*	sub;
 	
 #ifdef RANGECHECK
@@ -516,10 +516,10 @@ void R_Subsector (int num)
 #endif
 
     sscount++;
-    sub = &subsectors[num];
+    sub = SUBSECTOR(num);
     frontsector = SS_SECTOR(sub);
     count = sub->numlines;
-    line = &segs[sub->firstline];
+    first = sub->firstline;
 
     if (frontsector->floorheight < viewz)
     {
@@ -542,11 +542,8 @@ void R_Subsector (int num)
 		
     R_AddSprites (frontsector);	
 
-    while (count--)
-    {
-	R_AddLine (line);
-	line++;
-    }
+    for ( ; count-- ; first++)
+	R_AddLine (SEG(first));
 }
 
 
@@ -572,7 +569,7 @@ void R_RenderBSPNode (int bspnum)
 	return;
     }
 		
-    bsp = &nodes[bspnum];
+    bsp = NODE(bspnum);
     
     // Decide which side the view point is on.
     side = R_PointOnSide (viewx, viewy, bsp);

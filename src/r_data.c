@@ -8,8 +8,8 @@
 //
 //  CasioDoom: wall textures are composed and shrunk by the WAD converter;
 //  the tables of textures, flats and sprite frames are ready-made lumps.
-//  Nothing is generated or cached here, all graphics are drawn straight
-//  from the WAD image.
+//  Nothing is generated here, wall textures are drawn straight from the
+//  WAD image.
 //
 //-----------------------------------------------------------------------------
 
@@ -29,18 +29,25 @@
 int			numtextures;
 int			numflats;
 int			gfxshift;
-const texinfo_t*	texinfo;
-const flatinfo_t*	flatinfo;
+const byte* const*	texinfosecs;
+const byte* const*	flatinfosecs;
 
 // for global animation
 short*			flattranslation;
 short*			texturetranslation;
 
-const lighttable_t*	colormaps;
+const byte* const*	colormapsecs;
 
-// One entry cache: columns are nearly always fetched in runs.
+// Wall textures are never copied: a texture lump starts on a sector
+// border of DOOM.CWD, its raw columns ((128>>gfxshift) texels each) come
+// first and no column or post list crosses a sector, so each one is used
+// where it lies in the file.  Masked textures have a ushort[] table of
+// post list offsets (from the table) after the raw columns.
+//
+// One sector cache: columns are nearly always fetched in runs.
 static int		lasttex = -1;
-static const cwtexture_t* lasttexdata;
+static unsigned int	lastsec;
+static const byte*	lastsecptr;
 
 
 void R_ClearTextureCache (void)
@@ -48,14 +55,17 @@ void R_ClearTextureCache (void)
     lasttex = -1;
 }
 
-static const cwtexture_t* R_TextureData (int tex)
+static const byte* R_TextureBytes (int tex, unsigned int ofs,
+				   unsigned int len)
 {
-    if (tex != lasttex)
+    if (tex != lasttex || ofs / W_SECTOR != lastsec)
     {
-	lasttexdata = W_CacheLumpNum (texinfo[tex].lump, PU_CACHE);
+	lastsec = ofs / W_SECTOR;
+	lastsecptr = (const byte *)W_LumpAt (TEXINFO(tex)->lump, ofs, len)
+	    - ofs % W_SECTOR;
 	lasttex = tex;
     }
-    return lasttexdata;
+    return lastsecptr + ofs % W_SECTOR;
 }
 
 //
@@ -67,10 +77,10 @@ R_GetColumn
 ( int		tex,
   int		col )
 {
-    const cwtexture_t*	t = R_TextureData (tex);
+    unsigned int	th = 128 >> gfxshift;
 
-    col = (col & (texinfo[tex].flags >> 1)) >> gfxshift;
-    return (const byte *)(t + 1) + col * (128 >> gfxshift);
+    col = (col & (TEXINFO(tex)->flags >> 1)) >> gfxshift;
+    return R_TextureBytes (tex, col * th, th);
 }
 
 //
@@ -83,16 +93,37 @@ R_GetMaskedColumn
 ( int		tex,
   int		col )
 {
-    const cwtexture_t*		t = R_TextureData (tex);
-    const unsigned short*	ofs;
+    const texinfo_t*	t = TEXINFO(tex);
+    unsigned int	th = 128 >> gfxshift;
+    unsigned int	tabofs;
+    unsigned int	ofs;
 
-    if (!t->postofs)
+    if (!(t->flags & 1))
 	return NULL;
-    col = (col & (texinfo[tex].flags >> 1)) >> gfxshift;
-    ofs = (const unsigned short *)((const byte *)t + t->postofs);
-    return (const column_t *)((const byte *)t + ofs[col]);
+    col = (col & (t->flags >> 1)) >> gfxshift;
+    // the table follows the raw columns of all reduced columns
+    tabofs = th * ((t->width + (1 << gfxshift) - 1) >> gfxshift);
+    ofs = *(const unsigned short *)R_TextureBytes (tex, tabofs + 2*col, 2);
+    // the post list may be in another sector than the table (its offset
+    // counts from the table)
+    return (const column_t *)R_TextureBytes (tex, tabofs + ofs, 1);
 }
 
+
+// The record sizes are part of the DOOM.CWD format (tools/wad2calc.py).
+typedef char texinfo_size[sizeof(texinfo_t) == 16 ? 1 : -1];
+typedef char flatinfo_size[sizeof(flatinfo_t) == 12 ? 1 : -1];
+typedef char spritedef_size[sizeof(spritedef_t) == 4 ? 1 : -1];
+typedef char spriteframe_size[sizeof(spriteframe_t) == 18 ? 1 : -1];
+
+static const byte* const* R_Table (const char* name, int recsize, int need)
+{
+    int		lump = W_GetNumForName (name);
+
+    if (W_RecordCount (lump, recsize) < need)
+	I_Error ("R_InitData: %s is too short", name);
+    return W_LumpSectors (lump, PU_STATIC);
+}
 
 //
 // R_InitData
@@ -109,11 +140,13 @@ void R_InitData (void)
     numflats = cdinfo->numflats;
     numsprites = cdinfo->numsprites;
 
-    texinfo = W_CacheLumpName ("~TEXINFO", PU_STATIC);
-    flatinfo = W_CacheLumpName ("~FLTINFO", PU_STATIC);
-    sprites = W_CacheLumpName ("~SPRDEFS", PU_STATIC);
-    spriteframes = W_CacheLumpName ("~SPRFRAM", PU_STATIC);
-    colormaps = W_CacheLumpName ("COLORMAP", PU_STATIC);
+    // the tables are read in place: a copy of a table that a gap in the
+    // file splits would take heap memory for good
+    texinfosecs = R_Table ("~TEXINFO", sizeof(texinfo_t), numtextures);
+    flatinfosecs = R_Table ("~FLTINFO", sizeof(flatinfo_t), numflats);
+    spritesecs = R_Table ("~SPRDEFS", sizeof(spritedef_t), numsprites);
+    spriteframesecs = R_Table ("~SPRFRAM", sizeof(spriteframe_t), 0);
+    colormapsecs = R_Table ("COLORMAP", COLORMAPSIZE, NUMCOLORMAPS+2);
 
     if (numsprites != NUMSPRITES)
 	I_Error ("R_InitData: sprite table mismatch");
@@ -157,7 +190,7 @@ int R_CheckFlatNumForName (const char* name)
     int		i;
 
     for (i=0 ; i<numflats ; i++)
-	if (R_NameEq (flatinfo[i].name, name))
+	if (R_NameEq (FLATINFO(i)->name, name))
 	    return i;
     return -1;
 }
@@ -186,7 +219,7 @@ int	R_CheckTextureNumForName (const char *name)
 	return 0;
 		
     for (i=1 ; i<numtextures ; i++)
-	if (R_NameEq (texinfo[i].name, name))
+	if (R_NameEq (TEXINFO(i)->name, name))
 	    return i;
     
     return -1;

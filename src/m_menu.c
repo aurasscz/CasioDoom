@@ -406,7 +406,7 @@ static void M_SaveGame (int choice)
 static void M_DrawReadThis1(void)
 {
     inhelpscreens = true;
-    V_DrawPatch (0,0,0,W_CacheLumpName("HELP1",PU_CACHE));
+    V_DrawPatch (0,0,0,W_CachePatchName ("HELP1",PU_CACHE));
 }
 
 
@@ -419,7 +419,7 @@ static void M_DrawMainMenu(void)
 
     if (W_CheckNumForName ("M_DOOM") >= 0)
     {
-	logo = W_CacheLumpName("M_DOOM",PU_CACHE);
+	logo = W_CachePatchName ("M_DOOM",PU_CACHE);
 	V_DrawPatch ((SCREENWIDTH - logo->width)/2, 1, 0, logo);
     }
     else
@@ -888,7 +888,7 @@ void M_Drawer (void)
     // DRAW SKULL
     if (x < SCREENWIDTH)
 	V_DrawPatch (x - 8, currentMenu->y + itemOn*LINEHEIGHT - 1, 0,
-		     W_CacheLumpName(whichSkull ? "M_SKULL2" : "M_SKULL1",
+		     W_CachePatchName (whichSkull ? "M_SKULL2" : "M_SKULL1",
 				     PU_CACHE));
 
 }

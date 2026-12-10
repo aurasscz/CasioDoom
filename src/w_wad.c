@@ -23,12 +23,19 @@ static int		numfrags;
 static unsigned int	dirofs;
 
 // Lumps that had to be copied because they cross a gap in the file.
+// (Since CWAD version 4 only flats, 1 KB each, and lumps of older files.)
+#ifndef MAXCOPIES
 #define MAXCOPIES	24
+#endif
 static struct
 {
-    void*	ptr;
-    short	lump;
+    void*		ptr;
+    short		lump;
+    unsigned short	used;	// for dropping the oldest purgable one
 } copies[MAXCOPIES];
+static unsigned short	copyclock;
+
+static const wadfrag_t*	lastfrag;
 
 
 // Finds the fragment holding a file offset.
@@ -38,6 +45,9 @@ static const wadfrag_t* W_Frag (unsigned int ofs)
     int		hi = numfrags - 1;
     int		mid;
 
+    // most accesses are near the last one
+    if (lastfrag && ofs - lastfrag->ofs < lastfrag->len)
+	return lastfrag;
     while (lo < hi)
     {
 	mid = (lo + hi + 1) >> 1;
@@ -46,7 +56,8 @@ static const wadfrag_t* W_Frag (unsigned int ofs)
 	else
 	    hi = mid - 1;
     }
-    return &frags[lo];
+    lastfrag = &frags[lo];
+    return lastfrag;
 }
 
 // Pointer to [len] contiguous bytes at a file offset, or NULL.
@@ -98,6 +109,7 @@ void W_Init (const wadfrag_t* f, int n)
 
     frags = f;
     numfrags = n;
+    lastfrag = NULL;
 
     h = (const wadheader_t *)W_Ptr (0, sizeof(*h));
     if (!h || memcmp (h->magic, "CDWD", 4))
@@ -212,24 +224,165 @@ const void* W_CacheLumpNum (int lump, int tag)
 	return p;
 
     // The lump is split between two places: keep a copy on the heap.
+    copyclock++;
     slot = -1;
     for (i=0 ; i<MAXCOPIES ; i++)
     {
 	if (copies[i].ptr && copies[i].lump == lump)
 	{
 	    Z_ChangeTag (copies[i].ptr, tag);
+	    copies[i].used = copyclock;
 	    return copies[i].ptr;
 	}
 	if (!copies[i].ptr)
 	    slot = i;
     }
     if (slot < 0)
-	I_Error ("Storage memory is too fragmented.\n"
-		 "Optimize it and copy DOOM.CWD again.");
+    {
+	// All slots taken: drop the purgable copy used longest ago, as the
+	// zone allocator could have done anyway.
+	for (i=0 ; i<MAXCOPIES ; i++)
+	    if (Z_Tag (copies[i].ptr) >= PU_PURGELEVEL
+		&& (slot < 0
+		    || (unsigned short)(copyclock - copies[i].used)
+		    > (unsigned short)(copyclock - copies[slot].used)))
+		slot = i;
+	if (slot < 0)
+	    I_Error ("Storage memory is too fragmented.\n"
+		     "Optimize it and copy DOOM.CWD again.");
+	Z_Free (copies[slot].ptr);
+    }
     copies[slot].lump = lump;
+    copies[slot].used = copyclock;
     Z_Malloc (l->size, tag, &copies[slot].ptr);
     W_Copy (l->filepos, copies[slot].ptr, l->size);
     return copies[slot].ptr;
+}
+
+
+const byte* const* W_LumpSectors (int lump, int tag)
+{
+    const lumpinfo_t*	l;
+    const byte**	tab;
+    unsigned int	n;
+    unsigned int	i;
+    unsigned int	ofs;
+    unsigned int	len;
+
+    if ((unsigned)lump >= (unsigned)numlumps)
+	I_Error ("W_LumpSectors: %i >= numlumps",lump);
+    l = W_Info (lump);
+    if (l->filepos % W_SECTOR)
+	I_Error ("DOOM.CWD: lump %.8s is not\naligned. Run wad2calc.py\n"
+		 "again.", l->name);
+
+    // The table only holds 32-bit words, so the table of level data can
+    // live in PRAM0.  Not lasting tables: PRAM0 is lost if the calculator
+    // is switched off while DOOM is in the background (I_PramCheck).
+    n = (l->size + W_SECTOR - 1) / W_SECTOR;
+    if (tag >= PU_LEVEL && tag < PU_PURGELEVEL)
+	tab = Z_MallocWords ((n ? n : 1) * sizeof(*tab), tag, 0);
+    else
+	tab = Z_Malloc ((n ? n : 1) * sizeof(*tab), tag, 0);
+    tab[0] = NULL;
+    for (i=0 ; i<n ; i++)
+    {
+	ofs = l->filepos + i * W_SECTOR;
+	len = l->size - i * W_SECTOR;
+	if (len > W_SECTOR)
+	    len = W_SECTOR;
+	tab[i] = W_Ptr (ofs, len);
+	if (!tab[i])
+	    I_Error ("W_LumpSectors: hole in WAD at %u", ofs);
+    }
+    return tab;
+}
+
+
+int W_RecordCount (int lump, int recsize)
+{
+    int		len = W_LumpLength (lump);
+
+    return len / W_SECTOR * (W_SECTOR / recsize)
+	+ len % W_SECTOR / recsize;
+}
+
+
+const void* W_LumpAt (int lump, unsigned int ofs, unsigned int len)
+{
+    const lumpinfo_t*	l;
+    const byte*		p;
+
+    l = W_Info (lump);
+    if (ofs + len > l->size)
+	I_Error ("W_LumpAt: %.8s: %u > %u", l->name, ofs + len, l->size);
+    p = W_Ptr (l->filepos + ofs, len);
+    if (!p)
+	I_Error ("W_LumpAt: %.8s crosses a\nsector at %u.\n"
+		 "Run wad2calc.py again.", l->name, ofs);
+    return p;
+}
+
+
+void W_ReadLumpPart (int lump, unsigned int ofs, void* dest,
+		     unsigned int len)
+{
+    const lumpinfo_t*	l;
+
+    l = W_Info (lump);
+    if (ofs + len > l->size)
+	I_Error ("W_ReadLumpPart: %.8s: %u > %u", l->name, ofs + len,
+		 l->size);
+    W_Copy (l->filepos + ofs, dest, len);
+}
+
+
+const void* W_CachePatchNum (int lump, int tag)
+{
+    const lumpinfo_t*	l;
+    const byte*		p;
+
+    if ((unsigned)lump >= (unsigned)numlumps)
+	I_Error ("W_CachePatchNum: %i >= numlumps",lump);
+    l = W_Info (lump);
+    // the patch_t header is 12 bytes, then a ushort per column
+    p = W_Ptr (l->filepos, 12);
+    if (p && W_Ptr (l->filepos, 12 + 2 * *(const short *)p))
+	return p;
+    // a file from an older converter
+    return W_CacheLumpNum (lump, tag);
+}
+
+
+const void* W_CachePatchName (const char* name, int tag)
+{
+    return W_CachePatchNum (W_GetNumForName(name), tag);
+}
+
+
+const byte* W_Rebase (const void* ptr, unsigned int ofs)
+{
+    static const wadfrag_t*	f;
+    const byte*			p = ptr;
+    const byte*			q;
+    int				i;
+
+    if (!f || (unsigned)(p - f->base) >= f->len)
+    {
+	// which fragment is it in?
+	for (i=0 ; i<numfrags ; i++)
+	    if ((unsigned)(p - frags[i].base) < frags[i].len)
+		break;
+	if (i == numfrags)
+	    return p + ofs;		// a copy on the heap
+	f = &frags[i];
+    }
+    if ((unsigned)(p - f->base) + ofs < f->len)
+	return p + ofs;
+    q = W_Ptr (f->ofs + (unsigned)(p - f->base) + ofs, 1);
+    if (!q)
+	I_Error ("W_Rebase: hole in WAD");
+    return q;
 }
 
 

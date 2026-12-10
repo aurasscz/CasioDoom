@@ -432,7 +432,7 @@ void R_DrawPlanes (void)
 	    //  i.e. colormaps[0] is used.
 	    // Because of this hack, sky is not affected
 	    //  by INVUL inverse mapping.
-	    dc_colormap = colormaps;
+	    dc_colormap = COLORMAP(0);
 	    dc_texturemid = skytexturemid;
 	    for (x=pl->minx ; x <= pl->maxx ; x++)
 	    {
@@ -451,7 +451,7 @@ void R_DrawPlanes (void)
 	}
 	
 	// regular flat
-	ds_source = W_CacheLumpNum(flatinfo[flattranslation[pl->picnum]].lump,
+	ds_source = W_CacheLumpNum(FLATINFO(flattranslation[pl->picnum])->lump,
 				   PU_CACHE);
 	
 	planeheight = abs(pl->height-viewz);

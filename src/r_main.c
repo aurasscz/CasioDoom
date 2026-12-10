@@ -633,18 +633,18 @@ R_PointInSubsector
 
     // single subsector is a special case
     if (!numnodes)				
-	return subsectors;
+	return SUBSECTOR(0);
 		
     nodenum = numnodes-1;
 
     while (! (nodenum & NF_SUBSECTOR) )
     {
-	node = &nodes[nodenum];
+	node = NODE(nodenum);
 	side = R_PointOnSide (x, y, node);
 	nodenum = node->children[side];
     }
 	
-    return &subsectors[nodenum & ~NF_SUBSECTOR];
+    return SUBSECTOR(nodenum & ~NF_SUBSECTOR);
 }
 
 
@@ -686,7 +686,7 @@ void R_SetupFrame (player_t* player)
     sscount = 0;
 	
     if (player->fixedcolormap)
-	fixedcolormap = colormaps + player->fixedcolormap*COLORMAPSIZE;
+	fixedcolormap = COLORMAP(player->fixedcolormap);
     else
 	fixedcolormap = 0;
 		

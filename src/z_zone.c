@@ -426,6 +426,12 @@ void Z_CheckHeap (void)
 //
 // Z_ChangeTag
 //
+int Z_Tag (const void* ptr)
+{
+    return BTAG ((const memblock_t *)((const byte *)ptr
+				      - sizeof(memblock_t)));
+}
+
 void Z_ChangeTag2 (void* ptr, int tag)
 {
     memblock_t*	block;

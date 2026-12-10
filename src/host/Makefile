@@ -7,6 +7,9 @@ SRC     := $(wildcard ../*.c) i_host.c
 OBJ     := $(patsubst %.c,build/%.o,$(notdir $(SRC)))
 VPATH   := ..:.
 
+.PHONY: all clean
+all: doomhost
+
 doomhost: $(OBJ)
 	$(CC) -o $@ $(OBJ) -lm
 
