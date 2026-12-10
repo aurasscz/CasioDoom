@@ -5,21 +5,19 @@ calculator, as an add-in: 128×64 pixels, 1 bit per pixel, no sound.
 
 ![Screenshots from the PC test build](docs/screenshots.png)
 
-> **Status: not yet tested on a real calculator.**
-> The engine is complete and runs in a PC test build that uses exactly the
-> same code as the calculator (it replays the original `DEMO1–3` in sync with
-> the original game). The add-in builds with the current fxSDK (gint 2.11,
-> GCC 14). The first test on a real fx-9860GIII stopped at start-up with
-> *Out of memory*: an add-in gets only ≈ 37 KB of heap there, far less than
-> expected, so the memory layout was reworked (see
-> [Memory](#memory)). The second test got further (PRAM0 worked) and
-> stopped with *Out of memory (21384 bytes needed, 24272 free)*: the
-> storage memory had split `DOOM.CWD` into pieces and the add-in copied
-> level data that crossed a gap to the heap. Since `DOOM.CWD` version 4
-> nothing big is copied any more (see
-> [Fragmented storage](#fragmented-storage)); **convert your WAD again**
-> with the current `tools/wad2calc.py`. That version has not run on
-> hardware yet.
+> **Status: runs on a real fx-9860GIII** (release
+> [v0.1.0](https://github.com/aurasscz/CasioDoom/releases/tag/v0.1.0)),
+> smoothly according to the first tester. The same code also runs in a PC
+> test build, which replays the original `DEMO1–3` in sync with the
+> original game. Getting there took two fixes after tests on hardware, both
+> for *Out of memory*:
+>
+> - An add-in gets only ≈ 37 KB of heap on the calculator, far less than
+>   expected, so the memory layout was reworked (see [Memory](#memory)).
+> - The storage memory can split `DOOM.CWD` into pieces. Since `DOOM.CWD`
+>   version 4 the add-in reads it in place anyway (see
+>   [Fragmented storage](#fragmented-storage)); a file made by an older
+>   converter has to be converted again.
 
 ## Why
 
@@ -254,8 +252,8 @@ calculator's structure sizes.
 The port, the converter and this documentation were written by an AI coding
 agent, [Claude Code](https://claude.com/claude-code) by Anthropic, in a
 single session of roughly seven hours, directed by the repository owner. No
-calculator was attached to that session, which is why the result is
-untested on hardware.
+calculator was attached to that session; the two memory problems found
+by the first tests on hardware were fixed in later sessions.
 
 Usage of that session as reported by the tool when this file was written:
 
